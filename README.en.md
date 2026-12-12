@@ -105,9 +105,10 @@ This script has **no developer backend, no analytics, and no telemetry**. All sa
 
 ## Risk Notice & Disclaimer
 
-- This project is intended strictly for personal study and lawful archival use. It is not affiliated with or endorsed by Meta Platforms, Inc. or Instagram.
-- Respect creators' copyrights and platform terms; do not use for unauthorized redistribution or mass scraping.
-- Passive mode makes no extra requests to Instagram. However, **if you manually click `⚠️ 查API`, no authenticated active API request can guarantee zero account risk**. Use sparingly and at your own discretion; the authors assume no liability for account restrictions or suspensions.
+- This is an independent third-party open-source project unaffiliated with Meta Platforms, Inc. or Instagram; passive extraction does not constitute platform authorization or guarantee compliance with all platform terms.
+- This tool grants no copyright or license in third-party media. Users are solely responsible for ensuring lawful rights and compliance (personal backup or research purposes do not automatically make every use lawful).
+- No guarantee is made against account challenges, restrictions, or suspension—especially when manually triggering **`⚠️ 查API`**, which issues an additional same-origin API request. Always redact sensitive details before sharing `📋 格式` reports or exported JSON files.
+- Please read the complete legal notice, user responsibilities, and limitation of liability in **[LEGAL_NOTICE.md](LEGAL_NOTICE.md)**.
 
 ---
 
