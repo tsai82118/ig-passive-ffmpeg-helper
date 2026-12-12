@@ -3,6 +3,7 @@
 ## [3.9.1] - 2026-12-12
 ### Changed
 - 新增 Greasy Fork 多語系 Metadata（`@name:zh-CN`、`@name:en`、`@description:zh-CN`、`@description:en`）與瀏覽器相容宣告（`@compatible`）。
+- 將 `README.md` 與 `README.en.md` 內的相對連結全面改為完整 GitHub 網址，並調整一鍵安裝文字為最新版本，確保於 Greasy Fork 同步頁面正常跳轉。
 ### Fixed
 - 將 `parseMpd` 的 XML 註解清除改為固定點迴圈，消除 CodeQL `js/incomplete-multi-character-sanitization` 警告。
 

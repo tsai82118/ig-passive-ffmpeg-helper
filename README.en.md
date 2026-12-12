@@ -1,4 +1,4 @@
-[繁體中文](README.md) | [English](README.en.md)
+[繁體中文](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/README.md) | [English](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/README.en.md)
 
 # IG Passive FFmpeg Helper
 
@@ -12,7 +12,7 @@ Built to avoid the account-flagging and suspension risks of handing your main In
 
 Recommended with the open-source MIT userscript manager **[Violentmonkey](https://github.com/violentmonkey/violentmonkey)** (also compatible with Tampermonkey):
 
-👉 **[Install v3.9 (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
+👉 **[Install Latest (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
 
 > Single plain-text `.user.js` file with zero compiled binaries or external dependencies—easy to audit line by line before installing.
 
@@ -108,13 +108,13 @@ This script has **no developer backend, no analytics, and no telemetry**. All sa
 - This is an independent third-party open-source project unaffiliated with Meta Platforms, Inc. or Instagram; passive extraction does not constitute platform authorization or guarantee compliance with all platform terms.
 - This tool grants no copyright or license in third-party media. Users are solely responsible for ensuring lawful rights and compliance (personal backup or research purposes do not automatically make every use lawful).
 - No guarantee is made against account challenges, restrictions, or suspension—especially when manually triggering **`⚠️ 查API`**, which issues an additional same-origin API request. Always redact sensitive details before sharing `📋 格式` reports or exported JSON files.
-- Please read the complete legal notice, user responsibilities, and limitation of liability in **[LEGAL_NOTICE.md](LEGAL_NOTICE.md)**.
+- Please read the complete legal notice, user responsibilities, and limitation of liability in **[LEGAL_NOTICE.md](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/LEGAL_NOTICE.md)**.
 
 ---
 
 ## Contributors & Acknowledgements
 
-See [CONTRIBUTORS.md](CONTRIBUTORS.md) for detailed roles:
+See [CONTRIBUTORS.md](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/CONTRIBUTORS.md) for detailed roles:
 
 - **[@tsai82118](https://github.com/tsai82118)** — Project author, product design, real-world testing, bug reporting, and maintenance.
 - **Google Gemini** — Technical architecture analysis, core UserScript implementation, documentation, and release planning.
@@ -128,4 +128,4 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) for detailed roles:
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/LICENSE).

@@ -1,4 +1,4 @@
-[繁體中文](README.md) | [English](README.en.md)
+[繁體中文](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/README.md) | [English](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/README.en.md)
 
 # IG Passive FFmpeg Helper
 
@@ -12,7 +12,7 @@
 
 建議搭配 MIT 開源腳本管理器 **[Violentmonkey（暴力猴）](https://github.com/violentmonkey/violentmonkey)** 使用（亦相容 Tampermonkey）：
 
-👉 **[點此一鍵安裝 v3.9 (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
+👉 **[點此一鍵安裝最新版本 (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
 
 > 單一純文字 `.user.js` 檔案、無任何二進位執行檔或外部編譯依賴，安裝前可直接逐行檢視原始碼。
 
@@ -108,13 +108,13 @@ const MAX_FILENAME_LEN = 160;                  // 檔名長度上限門檻
 - 本專案為獨立第三方開源工具，與 Meta Platforms, Inc. 或 Instagram 無任何隸屬或授權關係；被動讀取架構亦不代表已取得平台授權或必然符合所有服務條款。
 - 本工具不授予任何第三方媒體之著作權或利用權限，使用者應自行確認所有下載與利用行為均符合適用法律及平台規範（個人備份或研究用途本身不當然代表所有行為均屬合法）。
 - 本專案不保證帳號免於風控、限制或停權（特別是手動點擊 **`⚠️ 查API`** 會發出額外同網域請求）；分享 `📋 格式` 報告或匯出 JSON 前請務必移除敏感資訊。
-- 完整法律聲明、使用責任與責任限制條款請詳閱 **[LEGAL_NOTICE.md](LEGAL_NOTICE.md)**。
+- 完整法律聲明、使用責任與責任限制條款請詳閱 **[LEGAL_NOTICE.md](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/LEGAL_NOTICE.md)**。
 
 ---
 
 ## 貢獻者與致謝
 
-詳細貢獻分工請參閱 [CONTRIBUTORS.md](CONTRIBUTORS.md)：
+詳細貢獻分工請參閱 [CONTRIBUTORS.md](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/CONTRIBUTORS.md)：
 
 - **[@tsai82118](https://github.com/tsai82118)** — 專案作者、需求設計、實測除錯與維護。
 - **Google Gemini** — 架構剖析、UserScript 核心程式碼實作、文檔與發佈規劃協助。
@@ -128,4 +128,4 @@ const MAX_FILENAME_LEN = 160;                  // 檔名長度上限門檻
 
 ## License
 
-本專案採用 [MIT License](LICENSE) 授權。
+本專案採用 [MIT License](https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/LICENSE) 授權。
