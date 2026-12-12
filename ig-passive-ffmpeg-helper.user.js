@@ -1,25 +1,32 @@
 // ==UserScript==
-// @name         IG 最高畫質下載列（影音圖全能・共創支援・時間戳記憶）
-// @namespace    local.ig.ffmpeg
-// @version      3.9
-// @author       tsai82118
-// @license      MIT
-// @homepageURL  https://github.com/tsai82118/ig-passive-ffmpeg-helper
-// @supportURL   https://github.com/tsai82118/ig-passive-ffmpeg-helper/issues
-// @downloadURL  https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
-// @updateURL    https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
-// @description  純被動偵測單/多創作者、影片與圖片原圖、HDR/SDR，支援拖放記憶位置、登入牆/yt-dlp時間戳、以及照片批次背景開啟與瀏覽器批次另存
-// @match        https://www.instagram.com/*
-// @grant        GM_registerMenuCommand
-// @grant        GM_setClipboard
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_openInTab
-// @grant        GM_download
-// @grant        unsafeWindow
-// @connect      cdninstagram.com
-// @connect      fbcdn.net
-// @run-at       document-start
+// @name               IG 最高畫質下載列（影音圖全能・共創支援・時間戳記憶）
+// @name:zh-CN         IG 最高画质下载栏（影音图全能・共创支持・时间戳记忆）
+// @name:en            IG Passive FFmpeg Helper (HDR/SDR Video, Original Photos & Local Memory)
+// @namespace          local.ig.ffmpeg
+// @version            3.9.1
+// @author             tsai82118
+// @license            MIT
+// @homepageURL        https://github.com/tsai82118/ig-passive-ffmpeg-helper
+// @supportURL         https://github.com/tsai82118/ig-passive-ffmpeg-helper/issues
+// @downloadURL        https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
+// @updateURL          https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
+// @description        純被動偵測單/多創作者、影片與圖片原圖、HDR/SDR，支援拖放記憶位置、登入牆/yt-dlp時間戳、以及照片批次背景開啟與瀏覽器批次另存
+// @description:zh-CN  纯被动检测单/多创作者、视频与图片原图、HDR/SDR，支持拖放记忆位置、登录墙/yt-dlp时间戳、以及照片批量后台打开与浏览器批量另存
+// @description:en     Passive-first Instagram helper for HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author support, draggable UI, and local timestamp memory.
+// @match              https://www.instagram.com/*
+// @compatible         firefox
+// @compatible         chrome
+// @compatible         edge
+// @grant              GM_registerMenuCommand
+// @grant              GM_setClipboard
+// @grant              GM_getValue
+// @grant              GM_setValue
+// @grant              GM_openInTab
+// @grant              GM_download
+// @grant              unsafeWindow
+// @connect            cdninstagram.com
+// @connect            fbcdn.net
+// @run-at             document-start
 // ==/UserScript==
 
 (() => {

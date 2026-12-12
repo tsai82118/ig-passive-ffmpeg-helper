@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.9.1] - 2026-12-12
+### Changed
+- 新增 Greasy Fork 多語系 Metadata（`@name:zh-CN`、`@name:en`、`@description:zh-CN`、`@description:en`）與瀏覽器相容宣告（`@compatible`）。
+### Fixed
+- 將 `parseMpd` 的 XML 註解清除改為固定點迴圈，消除 CodeQL `js/incomplete-multi-character-sanitization` 警告。
+
 ## [3.9] - 2026-12-12
 ### Added
 - 初始公開發佈版本（純被動讀取 HTML JSON 與瀏覽器自身 GraphQL 回應，零第三方後端外連）。
