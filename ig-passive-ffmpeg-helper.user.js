@@ -555,7 +555,12 @@
   };
 
   const parseMpd = (rawXml, bucket, source) => {
-    const xml = rawXml.replace(COMMENT_RE, '');
+    let xml = rawXml;
+    let prevXml;
+    do {
+      prevXml = xml;
+      xml = xml.replace(COMMENT_RE, '');
+    } while (xml !== prevXml);
     const adaptations = [...xml.matchAll(ADAPTATION_RE)];
     const blocks = adaptations.length
       ? adaptations.map((m) => ({ setAttrs: parseAttrs(m[1]), body: m[2] }))
