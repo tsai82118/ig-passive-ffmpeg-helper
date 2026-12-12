@@ -1,0 +1,10 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: "Security Vulnerability Report / 安全性漏洞私下回報"
+    url: https://github.com/tsai82118/ig-passive-ffmpeg-helper/security/advisories/new
+    about: "Please report security vulnerabilities privately via GitHub Advisories. Do NOT disclose exploitable flaws in public issues. / 請透過私密管道回報安全漏洞，切勿於公開 Issue 揭露。"
+
+  - name: "Upstream Issues & Contributing Guide / 上游問題與貢獻指南"
+    url: https://github.com/tsai82118/ig-passive-ffmpeg-helper/blob/main/CONTRIBUTING.md
+    about: "For FFmpeg, yt-dlp, Instagram, browser, or userscript manager issues, please check CONTRIBUTING.md first. / 若問題源自 FFmpeg、yt-dlp、Instagram 或瀏覽器本身，請先閱讀貢獻指南。"

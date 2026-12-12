@@ -1,0 +1,57 @@
+name: "Feature Request / 功能建議"
+description: "Suggest an improvement or a new feature. / 提出改進建議或新功能構想。"
+title: "[Feature]: "
+labels: ["enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement! / 感謝提供功能建議！
+
+        Please ensure your proposal aligns with this project's **passive-first, zero-telemetry, local-only** architecture described in `CONTRIBUTING.md`.
+        請先確認您的建議符合 `CONTRIBUTING.md` 中所列之**預設純被動、零遙測、純本機運作**原則。
+
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: "Design Principles / 設計原則確認"
+      options:
+        - label: "I understand that automatic background Instagram API requests and mobile/iOS endpoint spoofing are out of scope. / 我了解本專案不加入自動背景請求 IG API 或偽裝行動端點。"
+          required: true
+        - label: "I understand that user cookies must never be exported or transmitted to external services. / 我了解本專案絕不匯出或外傳使用者 Cookie。"
+          required: true
+        - label: "I understand that this script stays local-only with no developer backend or cloud telemetry. / 我了解本專案維持純本機運作，不建置開發者雲端後端或遙測上傳。"
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem Statement / 想解決的問題"
+      description: "What workflow pain point or limitation are you trying to solve? / 您在使用上遇到了什麼痛點或限制？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Proposed Solution / 建議解法"
+      description: "Describe your suggested behavior or implementation idea. / 請描述期望的運作方式或實作想法。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives Considered / 其他替代方案（選填）"
+      description: "Describe any alternative workarounds you have considered. / 若有考慮過其他替代方式可在此補充。"
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: "Additional Context / 補充說明（選填）"
+      description: "Mockups, screenshots, or examples (without any sensitive or personal information). / 示意圖或補充範例（請勿包含個人敏感資訊）。"
+    validations:
+      required: false

@@ -1,0 +1,145 @@
+name: "Bug Report / 問題回報"
+description: "Report a reproducible bug in IG Passive FFmpeg Helper. / 回報可重現的異常或解析錯誤。"
+title: "[Bug]: "
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! / 感謝回報問題！
+
+        **Before submitting / 提交前請先確認：**
+        - Check whether this issue has already been reported. / 先搜尋現有 Issues 避免重複回報。
+        - Read `README.md` and `CONTRIBUTING.md`. / 已閱讀說明文件與貢獻指南。
+        - **NEVER** paste Instagram cookies, `sessionid`, private post URLs, personal tokens, or other sensitive information. / **切勿**貼上任何 Cookie、`sessionid`、私密貼文連結或個人隱私資訊。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Pre-submission Checklist / 提交前確認"
+      options:
+        - label: "I have checked existing issues. / 我已搜尋確認沒有重複的 Issue。"
+          required: true
+        - label: "I have removed all sensitive information (cookies, private URLs, personal handles) from logs and screenshots. / 我已移除日誌與截圖中的所有敏感與隱私資訊。"
+          required: true
+        - label: "I am using the latest released version of the script. / 我已更新至最新發佈版本。"
+          required: true
+
+  - type: input
+    id: script-version
+    attributes:
+      label: "Script Version / 腳本版本"
+      placeholder: "e.g. 3.9"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: browser
+    attributes:
+      label: "Browser / 瀏覽器"
+      options:
+        - "Firefox"
+        - "Chrome"
+        - "Microsoft Edge"
+        - "Brave / Vivaldi / Other Chromium"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: manager
+    attributes:
+      label: "Userscript Manager / 腳本管理器"
+      options:
+        - "Violentmonkey"
+        - "Tampermonkey"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: login-state
+    attributes:
+      label: "Instagram Login State / IG 登入狀態"
+      options:
+        - "Logged in / 已登入"
+        - "Logged out (Incognito) / 未登入（無痕）"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: shell-env
+    attributes:
+      label: "Shell & OS (if FFmpeg / command related) / 終端機環境（選填）"
+      options:
+        - "N/A (Browser / UI issue only)"
+        - "Windows PowerShell 5.1"
+        - "PowerShell 7 (pwsh)"
+        - "Windows cmd.exe"
+        - "macOS / Linux"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: media-type
+    attributes:
+      label: "Affected Media Type / 受影響媒體類型"
+      options:
+        - "Reel"
+        - "Single Video Post (/p/)"
+        - "Multi-video Carousel / 多影片輪播"
+        - "Photo / Image Post / 純圖片貼文"
+        - "Mixed Media Carousel (Video + Photo) / 影音混合輪播"
+        - "Story / 限時動態"
+        - "Other"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: feature
+    attributes:
+      label: "Affected Feature / 受影響功能"
+      options:
+        - "FFmpeg Command Generation / FFmpeg 指令產生"
+        - "yt-dlp Clean URL Extraction / 乾淨網址複製"
+        - "HDR / SDR Detection / HDR 畫質偵測"
+        - "Audio Track Selection (AAC / xHE-AAC) / 音訊選軌"
+        - "Photo Original Extraction & Background Tabs / 原圖提取與背景分頁"
+        - "Batch Photo Download (GM_download) / 批次另存照片"
+        - "Co-author Detection & Filename / 共創偵測與檔名"
+        - "Local History / Timestamp / JSON Import-Export / 本機記憶與匯出匯入"
+        - "Manual API Lookup (⚠️ 查API) / 手動查 API"
+        - "Floating UI / Drag & Position / 懸浮介面與拖放"
+        - "Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Bug Description / 問題描述"
+      description: "Describe what happened and what you expected instead. / 請說明實際發生的狀況與預期行為。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Steps to Reproduce / 重現步驟"
+      placeholder: |
+        1. Open a supported Instagram page (e.g. /p/ or /reel/).
+        2. Wait for the floating panel to appear.
+        3. Click ...
+        4. Observe the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Error Messages / Sanitized Logs / 錯誤訊息或去敏日誌（選填）"
+      description: "Optional. Remove cookies, session IDs, private URLs, personal usernames, and signed CDN URLs before submitting. / 選填。貼上前請務必移除 Cookie、私人網址、個人帳號名與帶簽名的 CDN 連結。"
+      render: text
+    validations:
+      required: false
