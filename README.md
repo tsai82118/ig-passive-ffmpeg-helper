@@ -1,0 +1,130 @@
+[繁體中文](README.md) | [English](README.en.md)
+
+# IG Passive FFmpeg Helper
+
+一個**純本機、預設純被動讀取、零第三方伺服器外連**的 Instagram 影音／圖片原圖下載輔助 UserScript。
+
+設計初衷是解決直接將 Instagram 主帳號 Cookie 交給外部爬蟲工具時容易觸發風控甚至封號的問題——預設不發送任何額外 API 請求，僅讀取瀏覽器頁面上原本就已載入的資料，並自動產生可直接貼進 Windows PowerShell 執行的無損 `ffmpeg` 混流指令，或提供乾淨網址交給未登入的 `yt-dlp`。
+
+---
+
+## 一鍵安裝
+
+建議搭配 MIT 開源腳本管理器 **[Violentmonkey（暴力猴）](https://github.com/violentmonkey/violentmonkey)** 使用（亦相容 Tampermonkey）：
+
+👉 **[點此一鍵安裝 v3.9 (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
+
+> 單一純文字 `.user.js` 檔案、無任何二進位執行檔或外部編譯依賴，安裝前可直接逐行檢視原始碼。
+
+---
+
+## 環境需求
+
+- **瀏覽器**：Firefox / Chrome / Edge（已安裝 Violentmonkey 或 Tampermonkey）。
+- **FFmpeg**（影片下載與無損合併必備）：需將 `ffmpeg` 加入系統 `PATH`。Windows 可用 WinGet 安裝：
+  ```powershell
+  winget install yt-dlp.FFmpeg
+  ```
+- **yt-dlp**（公開貼文取得更高畫質時可選搭配）：於**未登入狀態**使用，完全不需要提供 Instagram Cookie。
+- **Shell 相容性**：產生的 FFmpeg 指令預設輸出至 `"$env:USERPROFILE\Downloads"`，同時相容 **Windows PowerShell 5.1** 與 **PowerShell 7**。
+
+---
+
+## 核心功能
+
+- **預設零額外 API 請求（純被動）**：僅解析頁面已載入的 `<script type="application/json">` 並被動旁聽瀏覽器自身的 `/api/graphql`（含 Relay NDJSON）回應；不偽裝行動端點，不將 Cookie 交給外部程式。
+- **HDR / SDR 智慧選軌與音訊分流**：支援 10-bit VP9 Profile 2 與 AV1 10-bit HDR（HLG / HDR10，結合編碼字串與 CICP 色彩描述）偵測；無 HDR 時自動依解析度 → 碼率 → FPS 挑選最高畫質 SDR。預設搭配相容 AAC，偵測到 `xHE-AAC (mp4a.40.42)` 時亮燈提供獨立按鈕選取。
+- **未登入 `yt-dlp` 與 `ffmpeg` 雙按鈕分流**：
+  - 公開帳號且網頁僅提供 720p SDR（含多影片與影音混合貼文）→ 亮綠燈建議點 **`🔗 複製網址`** 交給未登入 `yt-dlp`。
+  - 私密帳號、限時動態、瀏覽器已取得 1080p / HDR、或曾記錄疑似登入牆 → 亮藍燈建議直接點 **`⬇ 複製 FFmpeg`**。
+- **本機學習與時間戳記憶（支援 2+ 人共創）**：
+  - 完整解析主作者與 `coauthor_producers` 共創名單。
+  - 若在同一篇公開貼文上**先點 `🔗 複製網址`，15 分鐘內又回來點 `⬇ 複製 FFmpeg`**，腳本會自動在本機記住該貼文所有創作者疑似遭遇登入牆與時間戳，下次遇到同帳號直接提醒改用 FFmpeg。
+  - 提供可選 **`✓ yt-dlpOK`** 按鈕手動記錄成功時間戳（同時覆寫舊登入牆狀態），並支援跨分頁即時同步、單鍵清除與本機 JSON 匯出／依最新時間戳合併匯入。
+- **輪播獨立分桶與照片原圖支援**：
+  - 多影片輪播依真實頁碼獨立分桶，不會將不同頁的影音混軌。
+  - 支援純圖片與影音混合貼文原圖提取，提供 **`🖼️ 背景開原圖`**（依序於背景分頁開啟）與 **`💾 另存全部照片`**（瀏覽器批次下載原圖，達 5 張以上自動亮綠燈推薦）。
+- **可拖放懸浮介面與安全實作**：
+  - 100% 透過 `document.createElement` 與手寫 XML 解析建構，完全相容 Instagram 的 Trusted Types CSP。
+  - 標題列與收合按鈕皆可自由拖放並記憶位置（視窗縮放自動防出界，雙擊標題列重置回右上角）。
+- **可選進階按鈕（`⚠️ 查API`）**：100% 需手動點擊觸發，使用當前瀏覽器原生 `fetch` 與同網域指紋查詢 Web API；內建單片去重、5 秒冷卻，以及遇到 HTTP 401/403/404/429、登入/驗證重導向或限流 JSON 時立即**自動熔斷停用**。
+
+---
+
+## 按鈕速查表
+
+| 按鈕 | 功能說明 |
+| :--- | :--- |
+| **`⬇ 複製 FFmpeg`** | 複製 PowerShell 無損混流指令（視訊：HDR 優先 → SDR 最高；音訊：相容 AAC 優先）。 |
+| **`🔗 複製網址`** | 複製去除追蹤參數的乾淨 IG 貼文／Reel 網址，供未登入 `yt-dlp` 使用。 |
+| **`✓ yt-dlpOK`** | *可選*：未登入 `yt-dlp` 成功後點一下，記錄本帳號（含共創）成功時間戳。 |
+| **`🎧 xHE-AAC`** | 視訊同上（HDR 優先 → SDR 最高），音訊改為優先選擇 `xHE-AAC (mp4a.40.42)`（偵測到時亮紫燈）。 |
+| **`📋 格式`** | 將本頁所有偵測到的影音串流、原圖直連、帳號紀錄與建議指令整理為報告複製到剪貼簿。 |
+| **`⚠️ 查API`** | *進階手動*：單次查詢同域 Web Media API（內建冷卻與自動熔斷，請低頻謹慎使用）。 |
+| **`🖼️ 背景開原圖`** | 僅於含照片貼文出現；在背景分頁依 `1 → N` 順序開啟所有最高解析度原圖。 |
+| **`💾 另存全部照片`** | 僅於含照片貼文出現；透過瀏覽器批次另存全部原圖（達 5 張以上亮燈變成 `⭐` 推薦）。 |
+
+---
+
+## 檔名規則與頂部設定
+
+影片與照片統一採用以下檔名格式，方便按創作者歸檔搜尋：
+
+```text
+單一作者：Instagram_example_user_SHORTCODE123.mp4
+多人共創：Instagram_coauthor_a+coauthor_b_SHORTCODE123.mp4
+輪播頁碼：Instagram_example_user_SHORTCODE123_p1.jpg / _p2.mp4
+```
+
+- 多位共創者以 `+` 分隔（避開 Windows 禁用字元 `/` 並與帳號內的 `_` 區分）。
+- 若總檔名超過 `160` 字元且共創人數大於 2 人，自動縮減為僅保留前兩位共創者。
+
+可在腳本頂部直接調整 4 個常數：
+
+```javascript
+const OUT_DIR = '$env:USERPROFILE\\Downloads'; // FFmpeg 輸出資料夾（PowerShell 路徑）
+const PHOTO_SAVE_AS_DIALOG = false;            // false = 直接存預設下載夾；true = 每張彈出另存新檔視窗
+const PHOTO_RECOMMEND_THRESHOLD = 5;           // 照片達幾張以上亮燈推薦批次另存
+const MAX_FILENAME_LEN = 160;                  // 檔名長度上限門檻
+```
+
+---
+
+## 權限與隱私透明說明
+
+本腳本**沒有任何開發者伺服器、遙測統計或雲端上傳行為**，所有記憶名單與視窗位置皆僅儲存在你本機的腳本管理器空間：
+
+- `GM_getValue` / `GM_setValue`：儲存本機帳號狀態時間戳與懸浮列座標。
+- `GM_setClipboard`：複製 FFmpeg 指令、乾淨網址、格式報告與備份 JSON。
+- `GM_registerMenuCommand`：註冊擴充圖示右鍵／下拉選單項目。
+- `GM_openInTab`：背景分頁開啟原圖。
+- `GM_download`＋`@connect cdninstagram.com` / `fbcdn.net`：僅用於向 Meta 官方圖床下載照片原圖，絕不連線至任何第三方網域。
+- `unsafeWindow`：純被動旁聽頁面自身的 GraphQL / API 回應。
+
+---
+
+## 風險提示與免責聲明
+
+- 本專案僅供個人學習、研究與合法內容備份使用，與 Meta Platforms, Inc. 或 Instagram 無任何關聯。
+- 請尊重創作者著作權與平台規範，勿用於未經授權的再散佈或大規模商業抓取。
+- 預設被動模式不主動向 Instagram 發送額外請求；但**若手動使用 `⚠️ 查API` 按鈕，任何登入狀態下的主動 API 請求皆無法保證絕對零帳號風險**，請勿高頻連續操作。使用者需自行承擔使用本工具之風險。
+
+---
+
+## 貢獻者與致謝
+
+詳細貢獻分工請參閱 [CONTRIBUTORS.md](CONTRIBUTORS.md)：
+
+- **[@tsai82118](https://github.com/tsai82118)** — 專案作者、需求設計、實測除錯與維護。
+- **Google Gemini** — 架構剖析、UserScript 核心程式碼實作、文檔與發佈規劃協助。
+- **OpenCode / Meta Muse Ember 1.1** — 專案倉庫初始化、Metadata 補完、文件建置與發佈檢核協助。
+
+### 致謝（Acknowledgements）
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — 公開媒體解析架構參考與未登入高畫質下載搭配工具。
+- [yt-dlp-instagram-hdr](https://github.com/viniciusron7/yt-dlp-instagram-hdr)（MIT License, © 2026 Vinicius Roncetti）— 本腳本的 10-bit VP9/AV1 HDR CICP 偵測、MPD 註解／自閉合標籤防護、xHE-AAC 分流與熔斷保護設計深受其啟發。
+
+---
+
+## License
+
+本專案採用 [MIT License](LICENSE) 授權。

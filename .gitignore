@@ -1,0 +1,20 @@
+# Personal handoff & local notes
+HANDOFF.md
+
+# Local exported records / cookies / downloads
+*records*.json
+cookies*.txt
+*.mp4
+*.m4a
+*.webm
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.log
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/

@@ -1,0 +1,130 @@
+[繁體中文](README.md) | [English](README.en.md)
+
+# IG Passive FFmpeg Helper
+
+A **100% local, passive-by-default, zero-telemetry** Instagram video & original photo helper UserScript.
+
+Built to avoid the account-flagging and suspension risks of handing your main Instagram session cookies to external CLI scrapers. By default, it sends **zero extra API requests**—it passively reads metadata already loaded by your browser and generates lossless `ffmpeg` commands ready to paste into Windows PowerShell, or copies clean URLs for unauthenticated `yt-dlp`.
+
+---
+
+## One-Click Install
+
+Recommended with the open-source MIT userscript manager **[Violentmonkey](https://github.com/violentmonkey/violentmonkey)** (also compatible with Tampermonkey):
+
+👉 **[Install v3.9 (`ig-passive-ffmpeg-helper.user.js`)](https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js)**
+
+> Single plain-text `.user.js` file with zero compiled binaries or external dependencies—easy to audit line by line before installing.
+
+---
+
+## Requirements
+
+- **Browser**: Firefox / Chrome / Edge with Violentmonkey or Tampermonkey installed.
+- **FFmpeg** (required for lossless video+audio muxing): `ffmpeg` must be available on your system `PATH`. On Windows via WinGet:
+  ```powershell
+  winget install yt-dlp.FFmpeg
+  ```
+- **yt-dlp** (optional, for higher-resolution public posts): run **without login / without cookies** to keep your account completely isolated.
+- **Shell Compatibility**: Generated FFmpeg commands output to `"$env:USERPROFILE\Downloads"` by default and work identically in both **Windows PowerShell 5.1** and **PowerShell 7**.
+
+---
+
+## Features
+
+- **Zero Extra API Requests by Default (Passive)**: Passively reads already-loaded `<script type="application/json">` blobs and listens to Instagram's own `/api/graphql` (including Relay NDJSON) responses. Never spoofs mobile/iOS endpoints and never exports your cookies.
+- **Smart HDR / SDR Selection & Audio Splitting**: Detects 10-bit VP9 Profile 2 and AV1 10-bit HDR (HLG / HDR10 via codec strings and CICP properties), falling back automatically to the highest-resolution and highest-bitrate SDR track. Selects compatible AAC by default and lights up a dedicated button when `xHE-AAC (mp4a.40.42)` is present.
+- **Dual-Button Routing (Unauthenticated `yt-dlp` vs. `ffmpeg`)**:
+  - Public accounts where the web page only delivers 720p SDR (including multi-video and mixed video+photo carousels) → highlights **`🔗 Copy URL`** in green for unauthenticated `yt-dlp`.
+  - Private accounts, Stories, pages where the browser already received 1080p / HDR, or accounts remembered as suspected login-walled → highlights **`⬇ Copy FFmpeg`** in blue.
+- **Local Behavioral Learning & Timestamps (2+ Co-Authors Supported)**:
+  - Parses primary authors and `coauthor_producers` for collaborative posts.
+  - Clicking **`🔗 Copy URL`** and then returning to click **`⬇ Copy FFmpeg`** on the same public post within 15 minutes automatically records all co-authors locally as suspected login-walled with timestamps.
+  - Optional **`✓ yt-dlpOK`** button manually logs successful unauthenticated `yt-dlp` downloads (overriding older wall flags), with instant cross-tab sync, one-click reset, and local JSON export/import merged by newest timestamp.
+- **Per-Slide Carousel Bucketing & Original Photos**:
+  - Separates multi-video carousel slides by page index so audio and video tracks from different slides never mix.
+  - Extracts highest-resolution original photos from photo posts and mixed carousels, providing **`🖼️ Open Photos in BG`** (ordered `1 → N` background tabs) and **`💾 Save All Photos`** (sequential browser download, highlighted automatically when 5+ photos are detected).
+- **Draggable Floating UI & CSP-Safe Implementation**:
+  - Built purely with `document.createElement` and a custom regex MPD XML parser (no `innerHTML` or `DOMParser`) for full compatibility with Instagram's Trusted Types CSP.
+  - Draggable via header or minimized pill with persisted position, viewport-resize clamping, and double-click reset.
+- **Optional Manual Button (`⚠️ Check API`)**: 100% opt-in manual trigger using the browser's own native same-origin `fetch` against the Web API—protected by per-media deduplication, a 5-second cooldown, and an automatic session circuit breaker on HTTP 401/403/404/429, login/challenge redirects, or restriction JSON signals.
+
+---
+
+## Button Reference
+
+| Button | Description |
+| :--- | :--- |
+| **`⬇ 複製 FFmpeg`** | Copies a PowerShell lossless FFmpeg mux command (Video: HDR first → highest SDR; Audio: compatible AAC first). |
+| **`🔗 複製網址`** | Copies a clean tracking-free Instagram URL for unauthenticated `yt-dlp`. |
+| **`✓ yt-dlpOK`** | *Optional*: Marks the current creator(s) with a timestamp after unauthenticated `yt-dlp` succeeds. |
+| **`🎧 xHE-AAC`** | Same video priority (HDR → highest SDR), but prefers `xHE-AAC (mp4a.40.42)` audio (lights up purple when available). |
+| **`📋 格式`** | Copies a full diagnostic report of all detected video/audio streams, original photo URLs, and local account records to clipboard. |
+| **`⚠️ 查API`** | *Advanced / Manual*: Single same-origin Web Media API lookup with cooldown and automatic circuit breaker. Use sparingly. |
+| **`🖼️ 背景開原圖`** | Shown when photos exist; opens all full-resolution photo URLs in ordered background tabs (`1 → N`). |
+| **`💾 另存全部照片`** | Shown when photos exist; batch-downloads all original photos via browser (`⭐` highlighted when 5+ photos are detected). |
+
+---
+
+## Filename Convention & Configuration
+
+Both videos and photos share a unified filename format for easy archiving by creator:
+
+```text
+Single creator : Instagram_example_user_SHORTCODE123.mp4
+Co-authored    : Instagram_coauthor_a+coauthor_b_SHORTCODE123.mp4
+Carousel slide : Instagram_example_user_SHORTCODE123_p1.jpg / _p2.mp4
+```
+
+- Multiple co-authors are joined with `+` (Windows-safe and visually distinct from `_` inside Instagram handles).
+- If a full filename exceeds `160` characters with more than 2 co-authors, it automatically trims to the first 2 co-authors.
+
+Editable constants at the top of the script:
+
+```javascript
+const OUT_DIR = '$env:USERPROFILE\\Downloads'; // FFmpeg output folder (PowerShell syntax)
+const PHOTO_SAVE_AS_DIALOG = false;            // false = save to default Downloads; true = prompt per photo
+const PHOTO_RECOMMEND_THRESHOLD = 5;           // Photo count threshold to highlight batch save
+const MAX_FILENAME_LEN = 160;                  // Max filename length before trimming co-authors
+```
+
+---
+
+## Permissions & Privacy Transparency
+
+This script has **no developer backend, no analytics, and no telemetry**. All saved account history and UI coordinates remain strictly in your local userscript manager storage:
+
+- `GM_getValue` / `GM_setValue`: Stores local account status timestamps and floating panel coordinates.
+- `GM_setClipboard`: Copies FFmpeg commands, clean URLs, format reports, and JSON backups.
+- `GM_registerMenuCommand`: Adds actions to the userscript manager menu.
+- `GM_openInTab`: Opens original photo URLs in background tabs.
+- `GM_download` + `@connect cdninstagram.com` / `fbcdn.net`: Strictly whitelisted to Meta's official media CDNs for batch photo saving—no third-party domains.
+- `unsafeWindow`: Passively listens to Instagram's own GraphQL / API responses.
+
+---
+
+## Risk Notice & Disclaimer
+
+- This project is intended strictly for personal study and lawful archival use. It is not affiliated with or endorsed by Meta Platforms, Inc. or Instagram.
+- Respect creators' copyrights and platform terms; do not use for unauthorized redistribution or mass scraping.
+- Passive mode makes no extra requests to Instagram. However, **if you manually click `⚠️ 查API`, no authenticated active API request can guarantee zero account risk**. Use sparingly and at your own discretion; the authors assume no liability for account restrictions or suspensions.
+
+---
+
+## Contributors & Acknowledgements
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md) for detailed roles:
+
+- **[@tsai82118](https://github.com/tsai82118)** — Project author, product design, real-world testing, bug reporting, and maintenance.
+- **Google Gemini** — Technical architecture analysis, core UserScript implementation, documentation, and release planning.
+- **OpenCode / Meta Muse Ember 1.1** — Repository scaffolding, metadata updates, documentation file assembly, and release pre-flight verification.
+
+### Acknowledgements
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — Media extraction reference and companion tool for unauthenticated public downloads.
+- [yt-dlp-instagram-hdr](https://github.com/viniciusron7/yt-dlp-instagram-hdr) (MIT License, © 2026 Vinicius Roncetti) — Inspired the 10-bit VP9/AV1 CICP HDR detection, MPD comment/self-closing element safeguards, xHE-AAC handling, and session circuit-breaker design.
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
