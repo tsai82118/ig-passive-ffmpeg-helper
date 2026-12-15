@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0] - 2026-12-15
+### Added
+- **首頁瀑布流／燈箱彈窗自動彈出**：瀏覽 `https://www.instagram.com/` 首頁瀑布流或開啟 `[role="dialog"]` 貼文燈箱時自動彈出下載面板（顯示 `🌊 動態` / `📌 彈窗` 徽章），採混合聚焦模式（捲動鎖定視野焦點卡片、滑鼠懸停切換目標、移入面板暫鎖目標不亂跳），並自動過濾贊助廣告、正確區分 `/reels/audio/` 音訊連結與 `<time>` 前的共創作者邊界。
+- **單篇「✓ 已下載」貼文記憶（上限 3000 筆）**：批次存圖自動記錄、影片支援手動 `✓ 標記已下載` 或於選單開啟複製後自動標記，提供點擊徽章清除與獨立 JSON 匯出／合併匯入。
+- **作者主頁乾淨網址按鈕（`👤 作者主頁`）**：一鍵複製 `https://www.instagram.com/<username>/`（支援多人共創選擇與個人主頁）。
+- **升級版照片批次另存引擎**：整合 `GM_xmlhttpRequest` 常駐進度條（`%`、自適應容量、滑動視窗網速、CDN 等待計時與完成摘要）、魔術位元組圖片檔頭驗證、嚴格簽名 URL 防破快取保護，以及部分失敗時的 `🔄 僅重試失敗項目` 與 `🖼️ 僅在背景開啟失敗項目` 恢復按鈕。
+- **SPA 路由掛鉤與面板防誤觸隔離**：攔截 `history.pushState`／`replaceState`／`popstate`，加上 `@noframes` 與面板 `click`／`mousedown` 事件隔離。
+### Changed
+- 統一檔名規則改為含發文日期：`Instagram_作者(+共創)_YYYYMMDD_短碼[_p頁碼].ext`（支援被動 JSON `taken_at` 與 DOM `<time datetime>`；無日期時自動略過日期段）。
+- 放寬被動單圖 `XDTMediaDict` 解析條件並讓手動 `⚠️ 查API`、乾淨網址與格式報告完整支援首頁瀑布流鎖定貼文。
+
 ## [3.9.1] - 2026-12-12
 ### Changed
 - 新增 Greasy Fork 多語系 Metadata（`@name:zh-CN`、`@name:en`、`@description:zh-CN`、`@description:en`）與瀏覽器相容宣告（`@compatible`）。

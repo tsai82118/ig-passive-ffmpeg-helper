@@ -32,22 +32,23 @@ Recommended with the open-source MIT userscript manager **[Violentmonkey](https:
 
 ## Features
 
-- **Zero Extra API Requests by Default (Passive)**: Passively reads already-loaded `<script type="application/json">` blobs and listens to Instagram's own `/api/graphql` (including Relay NDJSON) responses. Never spoofs mobile/iOS endpoints and never exports your cookies.
+- **Zero Extra API Requests by Default (Passive)**: Passively reads already-loaded `<script type="application/json">` blobs and listens to Instagram's own `/api/graphql` (including Relay NDJSON) responses, paired with `history` SPA route hooks. Never spoofs mobile/iOS endpoints and never exports your cookies.
+- **Home Feed Waterfall & Modal Auto-Popup (Hybrid Focus Lock)**: Automatically pops up when browsing the `https://www.instagram.com/` home feed waterfall (`🌊 Feed`) or opening a post modal (`📌 Modal`)—skipping sponsored ads cleanly. Automatically tracks the viewport-center post on scroll, switches immediately when hovering another post card, locks the current target while your mouse is inside the helper panel, and collapses back to `IG ⬇` when leaving media posts.
 - **Smart HDR / SDR Selection & Audio Splitting**: Detects 10-bit VP9 Profile 2 and AV1 10-bit HDR (HLG / HDR10 via codec strings and CICP properties), falling back automatically to the highest-resolution and highest-bitrate SDR track. Selects compatible AAC by default and lights up a dedicated button when `xHE-AAC (mp4a.40.42)` is present.
-- **Dual-Button Routing (Unauthenticated `yt-dlp` vs. `ffmpeg`)**:
+- **Unauthenticated `yt-dlp`, `ffmpeg` & Clean Author URL Routing**:
   - Public accounts where the web page only delivers 720p SDR (including multi-video and mixed video+photo carousels) → highlights **`🔗 Copy URL`** in green for unauthenticated `yt-dlp`.
   - Private accounts, Stories, pages where the browser already received 1080p / HDR, or accounts remembered as suspected login-walled → highlights **`⬇ Copy FFmpeg`** in blue.
-- **Local Behavioral Learning & Timestamps (2+ Co-Authors Supported)**:
-  - Parses primary authors and `coauthor_producers` for collaborative posts.
-  - Clicking **`🔗 Copy URL`** and then returning to click **`⬇ Copy FFmpeg`** on the same public post within 15 minutes automatically records all co-authors locally as suspected login-walled with timestamps.
-  - Optional **`✓ yt-dlpOK`** button manually logs successful unauthenticated `yt-dlp` downloads (overriding older wall flags), with instant cross-tab sync, one-click reset, and local JSON export/import merged by newest timestamp.
-- **Per-Slide Carousel Bucketing & Original Photos**:
-  - Separates multi-video carousel slides by page index so audio and video tracks from different slides never mix.
-  - Extracts highest-resolution original photos from photo posts and mixed carousels, providing **`🖼️ Open Photos in BG`** (ordered `1 → N` background tabs) and **`💾 Save All Photos`** (sequential browser download, highlighted automatically when 5+ photos are detected).
+  - Added **`👤 作者主頁` (Author Profile)** button: one-click copy of the clean creator profile URL (`https://www.instagram.com/<username>/`), with a picker prompt for co-authored posts.
+- **Account Status Memory + Per-Post "✓ Downloaded" Memory**:
+  - Parses primary authors and `coauthor_producers` for collaborative posts; clicking **`🔗 Copy URL`** then **`⬇ Copy FFmpeg`** on the same public post within 15 minutes logs suspected login-wall status locally with timestamps.
+  - Added per-post local **`✓ Downloaded`** memory (capped at `3000` posts with oldest eviction, plus JSON export/merge-import): automatically marks posts on successful batch photo saving, supports manual **`✓ 標記已下載`** or opt-in auto-mark on video copy, and shows a green `✓ 已下載` badge whenever you scroll past or revisit a saved post (click badge to clear).
+- **Per-Slide Carousel Bucketing & Upgraded Original Photo Engine**:
+  - Separates multi-video carousel slides by index so audio and video tracks never mix, and parses post publish dates (`taken_at` / `<time datetime>`).
+  - Extracts highest-resolution original photos with **`🖼️ 背景開原圖`** (ordered `1 → N` background tabs) and an upgraded **`💾 另存全部照片`** engine featuring a sticky progress bar, adaptive byte/speed readout, magic-byte header validation, strict signed-URL protection (never appends cache-busting query params to Meta CDN tokens), and selective **`🔄 Retry Failed`** / **`🖼️ Open Failed in BG`** recovery buttons (automatically highlighted at 5+ photos).
 - **Draggable Floating UI & CSP-Safe Implementation**:
-  - Built purely with `document.createElement` and a custom regex MPD XML parser (no `innerHTML` or `DOMParser`) for full compatibility with Instagram's Trusted Types CSP.
+  - Built purely with `document.createElement` and a custom regex MPD XML parser (no `innerHTML` or `DOMParser`) for full compatibility with Instagram's Trusted Types CSP, with click/mousedown event isolation so clicking buttons never dismisses IG modals.
   - Draggable via header or minimized pill with persisted position, viewport-resize clamping, and double-click reset.
-- **Optional Manual Button (`⚠️ Check API`)**: 100% opt-in manual trigger using the browser's own native same-origin `fetch` against the Web API—protected by per-media deduplication, a 5-second cooldown, and an automatic session circuit breaker on HTTP 401/403/404/429, login/challenge redirects, or restriction JSON signals.
+- **Optional Manual Button (`⚠️ 查API`)**: 100% opt-in manual trigger supporting both standalone post pages and focused feed posts via same-origin native `fetch`—protected by per-media deduplication, a 5-second cooldown, and an automatic session circuit breaker on HTTP 401/403/404/429, login/challenge redirects, or restriction JSON signals.
 
 ---
 
@@ -56,24 +57,26 @@ Recommended with the open-source MIT userscript manager **[Violentmonkey](https:
 | Button | Description |
 | :--- | :--- |
 | **`⬇ 複製 FFmpeg`** | Copies a PowerShell lossless FFmpeg mux command (Video: HDR first → highest SDR; Audio: compatible AAC first). |
-| **`🔗 複製網址`** | Copies a clean tracking-free Instagram URL for unauthenticated `yt-dlp`. |
+| **`🔗 複製網址`** | Copies a clean tracking-free Instagram post/Reel URL for unauthenticated `yt-dlp`. |
+| **`👤 作者主頁`** | Copies a clean creator profile URL (`https://www.instagram.com/<username>/`; prompts to choose when co-authored). |
 | **`✓ yt-dlpOK`** | *Optional*: Marks the current creator(s) with a timestamp after unauthenticated `yt-dlp` succeeds. |
+| **`✓ 標記已下載`** / **`✓ 已標記`** | Marks the current post/Reel as downloaded locally (with optional auto-mark on video copy via menu command). |
 | **`🎧 xHE-AAC`** | Same video priority (HDR → highest SDR), but prefers `xHE-AAC (mp4a.40.42)` audio (lights up purple when available). |
-| **`📋 格式`** | Copies a full diagnostic report of all detected video/audio streams, original photo URLs, and local account records to clipboard. |
-| **`⚠️ 查API`** | *Advanced / Manual*: Single same-origin Web Media API lookup with cooldown and automatic circuit breaker. Use sparingly. |
+| **`📋 格式`** | Copies a full diagnostic report of detected streams, original photo URLs, publish date, and local records to clipboard. |
+| **`⚠️ 查API`** | *Advanced / Manual*: Single same-origin Web Media API lookup (works on detail pages & focused feed posts) with cooldown and automatic circuit breaker. |
 | **`🖼️ 背景開原圖`** | Shown when photos exist; opens all full-resolution photo URLs in ordered background tabs (`1 → N`). |
-| **`💾 另存全部照片`** | Shown when photos exist; batch-downloads all original photos via browser (`⭐` highlighted when 5+ photos are detected). |
+| **`💾 另存全部照片`** | Shown when photos exist; batch-downloads original photos with sticky progress bar, magic-byte validation, and failed-item retry (`⭐` highlighted at 5+ photos). |
 
 ---
 
 ## Filename Convention & Configuration
 
-Both videos and photos share a unified filename format for easy archiving by creator:
+Both videos and photos share a unified date-stamped filename format for easy archiving by creator and publish date (date segment is omitted gracefully when unavailable):
 
 ```text
-Single creator : Instagram_example_user_SHORTCODE123.mp4
-Co-authored    : Instagram_coauthor_a+coauthor_b_SHORTCODE123.mp4
-Carousel slide : Instagram_example_user_SHORTCODE123_p1.jpg / _p2.mp4
+Single creator : Instagram_example_user_20261215_SHORTCODE123.mp4
+Co-authored    : Instagram_coauthor_a+coauthor_b_20261215_SHORTCODE123.mp4
+Carousel slide : Instagram_example_user_20261215_SHORTCODE123_p1.jpg / _p2.mp4
 ```
 
 - Multiple co-authors are joined with `+` (Windows-safe and visually distinct from `_` inside Instagram handles).
@@ -86,20 +89,21 @@ const OUT_DIR = '$env:USERPROFILE\\Downloads'; // FFmpeg output folder (PowerShe
 const PHOTO_SAVE_AS_DIALOG = false;            // false = save to default Downloads; true = prompt per photo
 const PHOTO_RECOMMEND_THRESHOLD = 5;           // Photo count threshold to highlight batch save
 const MAX_FILENAME_LEN = 160;                  // Max filename length before trimming co-authors
+const MAX_DOWNLOADED_RECORDS = 3000;           // Max remembered downloaded posts (oldest evicted)
 ```
 
 ---
 
 ## Permissions & Privacy Transparency
 
-This script has **no developer backend, no analytics, and no telemetry**. All saved account history and UI coordinates remain strictly in your local userscript manager storage:
+This script has **no developer backend, no analytics, and no telemetry**. All saved account history, downloaded post records, and UI coordinates remain strictly in your local userscript manager storage:
 
-- `GM_getValue` / `GM_setValue`: Stores local account status timestamps and floating panel coordinates.
-- `GM_setClipboard`: Copies FFmpeg commands, clean URLs, format reports, and JSON backups.
-- `GM_registerMenuCommand`: Adds actions to the userscript manager menu.
+- `GM_getValue` / `GM_setValue`: Stores local account status timestamps, downloaded post memory (`ig_downloaded_posts_v1`), auto-mark preference, and floating panel coordinates.
+- `GM_setClipboard`: Copies FFmpeg commands, clean post/author URLs, format reports, and JSON backups.
+- `GM_registerMenuCommand`: Adds actions and record-management tools to the userscript manager menu.
 - `GM_openInTab`: Opens original photo URLs in background tabs.
-- `GM_download` + `@connect cdninstagram.com` / `fbcdn.net`: Strictly whitelisted to Meta's official media CDNs for batch photo saving—no third-party domains.
-- `unsafeWindow`: Passively listens to Instagram's own GraphQL / API responses.
+- `GM_download` / `GM_xmlhttpRequest` + `@connect cdninstagram.com` / `fbcdn.net`: Strictly whitelisted to Meta's official media CDNs for batch photo saving with progress reporting and magic-byte image validation—no third-party domains.
+- `unsafeWindow`: Passively listens to Instagram's own GraphQL / API responses and SPA route changes.
 
 ---
 

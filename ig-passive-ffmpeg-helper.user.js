@@ -1,18 +1,18 @@
 // ==UserScript==
-// @name               IG 最高畫質下載列（影音圖全能・共創支援・時間戳記憶）
-// @name:zh-CN         IG 最高画质下载栏（影音图全能・共创支持・时间戳记忆）
-// @name:en            IG Passive FFmpeg Helper (HDR/SDR Video, Original Photos & Local Memory)
+// @name               IG 最高畫質下載列（首頁瀑布流彈出・影音圖全能・共創・已下載記憶）
+// @name:zh-CN         IG 最高画质下载栏（首页瀑布流弹出・影音图全能・共创・已下载记忆）
+// @name:en            IG Passive FFmpeg Helper (Feed Auto-Popup, HDR/SDR Video, Original Photos & Local Memory)
 // @namespace          local.ig.ffmpeg
-// @version            3.9.1
+// @version            4.0.0
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/ig-passive-ffmpeg-helper
 // @supportURL         https://github.com/tsai82118/ig-passive-ffmpeg-helper/issues
 // @downloadURL        https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
 // @updateURL          https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
-// @description        純被動偵測單/多創作者、影片與圖片原圖、HDR/SDR，支援拖放記憶位置、登入牆/yt-dlp時間戳、以及照片批次背景開啟與瀏覽器批次另存
-// @description:zh-CN  纯被动检测单/多创作者、视频与图片原图、HDR/SDR，支持拖放记忆位置、登录墙/yt-dlp时间戳、以及照片批量后台打开与浏览器批量另存
-// @description:en     Passive-first Instagram helper for HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author support, draggable UI, and local timestamp memory.
+// @description        純被動偵測單/多創作者、影片與圖片原圖、HDR/SDR，支援首頁瀑布流／燈箱自動彈出、拖放記憶位置、發文日期檔名、單篇已下載標記、作者主頁複製、登入牆/yt-dlp時間戳，以及進度條批次另存與失敗重試
+// @description:zh-CN  纯被动检测单/多创作者、视频与图片原图、HDR/SDR，支持首页瀑布流／灯箱自动弹出、拖放记忆位置、发文日期文件名、单篇已下载标记、作者主页复制、登录墙/yt-dlp时间戳，以及进度条批量另存与失败重试
+// @description:en     Passive-first Instagram helper for feed waterfall & modal auto-popup, HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author & clean author URL support, date-stamped filenames, progress/retry batch saving, and local memory.
 // @match              https://www.instagram.com/*
 // @compatible         firefox
 // @compatible         chrome
@@ -23,14 +23,18 @@
 // @grant              GM_setValue
 // @grant              GM_openInTab
 // @grant              GM_download
+// @grant              GM_xmlhttpRequest
 // @grant              unsafeWindow
 // @connect            cdninstagram.com
 // @connect            fbcdn.net
+// @noframes
 // @run-at             document-start
 // ==/UserScript==
 
 (() => {
   'use strict';
+
+  if (window.top !== window.self) return;
 
   // ====== 基本設定 ======
   const OUT_DIR = '$env:USERPROFILE\\Downloads';
@@ -38,10 +42,14 @@
   const PHOTO_SAVE_AS_DIALOG = false;
   const PHOTO_RECOMMEND_THRESHOLD = 5; // 達 5 張以上亮燈推薦批次另存
   const MAX_FILENAME_LEN = 160;        // 檔名超過此長度時，多共創自動縮減為前兩位作者
+  const MAX_DOWNLOADED_RECORDS = 3000; // 已下載貼文記憶上限（自動淘汰最舊）
 
   const LEGACY_WALL_KEY = 'ig_suspected_wall_accounts_v1';
   const HISTORY_STORE_KEY = 'ig_account_history_v2';
+  const DOWNLOADED_STORE_KEY = 'ig_downloaded_posts_v1';
+  const AUTO_MARK_VIDEO_KEY = 'ig_auto_mark_video_copy_v1';
   const POS_STORE_KEY = 'ig_panel_pos_v1';
+  const PANEL_ROOT_ID = 'ig-passive-ffmpeg-helper-root';
   const FALLBACK_WINDOW_MS = 15 * 60 * 1000;
 
   const pageWin =
@@ -78,6 +86,31 @@
     const d = new Date(ts);
     if (Number.isNaN(d.getTime())) return '';
     return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+
+  // 解析 IG 發文時間（Unix 秒/毫秒、數字字串、ISO 時間字串）-> 毫秒時間戳
+  const parseIgDate = (raw) => {
+    if (!raw && raw !== 0) return 0;
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return raw < 1e12 ? raw * 1000 : raw;
+    }
+    if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? 0 : raw.getTime();
+    const s = String(raw).trim();
+    if (!s) return 0;
+    if (/^\d{9,13}$/.test(s)) {
+      const n = Number(s);
+      return n < 1e12 ? n * 1000 : n;
+    }
+    const parsed = Date.parse(s);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+
+  const fmtDateCompact = (raw) => {
+    const ts = parseIgDate(raw);
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
   };
 
   const getCookie = (name) => {
@@ -118,14 +151,16 @@
     }
   };
 
-  // ====== 統一檔名產生器：Instagram_作者(+共創)_短碼[_p頁碼].ext ======
+  // ====== 統一檔名產生器：Instagram_作者(+共創)[_YYYYMMDD]_短碼[_p頁碼].ext ======
   const sanitizeToken = (s) => String(s || '').replace(/[^a-zA-Z0-9._-]/g, '');
 
-  const buildMediaFilename = (authors, codeOrId, suffix = '', ext = 'mp4') => {
+  const buildMediaFilename = (authors, codeOrId, suffix = '', ext = 'mp4', createdAt = '') => {
     const cleanCode = sanitizeToken(codeOrId) || 'media';
     const cleanSuffix = sanitizeToken(suffix);
-    const cleanExt = sanitizeToken(ext) || 'mp4';
-    const tail = `_${cleanCode}${cleanSuffix}.${cleanExt}`;
+    const cleanExt = String(ext || 'mp4').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'mp4';
+    const datePart = fmtDateCompact(createdAt);
+    const dateSeg = datePart ? `_${datePart}` : '';
+    const tail = `${dateSeg}_${cleanCode}${cleanSuffix}.${cleanExt}`;
     const prefix = 'Instagram_';
 
     const cleanAuthors = [...new Set((authors || []).map(sanitizeToken).filter(Boolean))];
@@ -263,6 +298,82 @@
     return removed;
   };
 
+  // ====== 本機單篇「已下載」貼文記憶（上限 3000 筆）+ 自動標記開關 ======
+  const getAutoMarkVideoCopy = () => {
+    try { return Boolean(GM_getValue(AUTO_MARK_VIDEO_KEY, false)); } catch { return false; }
+  };
+  const setAutoMarkVideoCopy = (enabled) => {
+    try { GM_setValue(AUTO_MARK_VIDEO_KEY, Boolean(enabled)); } catch {}
+  };
+
+  const loadDownloadedMap = () => parseStoreObj(DOWNLOADED_STORE_KEY) || {};
+  const saveDownloadedMap = (map) => {
+    try {
+      const entries = Object.entries(map);
+      if (entries.length > MAX_DOWNLOADED_RECORDS) {
+        entries.sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0));
+        map = Object.fromEntries(entries.slice(0, MAX_DOWNLOADED_RECORDS));
+      }
+      GM_setValue(DOWNLOADED_STORE_KEY, JSON.stringify(map));
+    } catch {}
+  };
+
+  const getTargetDownloadKeys = (ctx) => {
+    if (!ctx) return [];
+    const keys = [];
+    const push = (k) => { if (k && !keys.includes(k)) keys.push(k); };
+    const code = ctx.activeCode || ctx.pageCode || '';
+    if (code) push(`code:${code}`);
+    if (!code && ctx.candidates?.[0]?.id) push(`id:${ctx.candidates[0].id}`);
+    return keys;
+  };
+
+  const getPostOwnerKey = (ctx) => {
+    if (!ctx) return location.pathname;
+    const keys = getTargetDownloadKeys(ctx);
+    return keys[0] || location.pathname;
+  };
+
+  const getDownloadedRecord = (ctx) => {
+    const keys = getTargetDownloadKeys(ctx);
+    if (!keys.length) return null;
+    const map = loadDownloadedMap();
+    for (const k of keys) {
+      if (map[k]) return { key: k, ...map[k] };
+    }
+    return null;
+  };
+
+  const markTargetDownloaded = (ctx, kind, count = 1) => {
+    const keys = getTargetDownloadKeys(ctx);
+    if (!keys.length) return null;
+    const map = loadDownloadedMap();
+    const code = ctx.activeCode || ctx.pageCode || '';
+    const author = (ctx.authors || []).slice(0, 3).join('+');
+    const entry = {
+      at: Date.now(),
+      kind: String(kind || 'media'),
+      count: Number(count) || 1,
+      code,
+      author,
+    };
+    map[keys[0]] = entry;
+    saveDownloadedMap(map);
+    return { key: keys[0], ...entry };
+  };
+
+  const clearTargetDownloaded = (ctx) => {
+    const keys = getTargetDownloadKeys(ctx);
+    if (!keys.length) return 0;
+    const map = loadDownloadedMap();
+    let removed = 0;
+    for (const k of keys) {
+      if (map[k]) { delete map[k]; removed++; }
+    }
+    if (removed) saveDownloadedMap(map);
+    return removed;
+  };
+
   // ====== 懸浮列位置記憶 ======
   const loadSavedPos = () => {
     const obj = parseStoreObj(POS_STORE_KEY);
@@ -283,6 +394,7 @@
   };
 
   const lastUrlCopy = { code: '', authors: [], at: 0 };
+  let lastCopiedPostKey = '';
   let photoDlBusy = false;
 
   // ====== XML / HDR 解析 ======
@@ -372,7 +484,46 @@
 
   const hdrRank = (kind) => (kind === 'HLG' || kind === 'HDR10' ? 2 : kind === 'HDR' ? 1 : 0);
   const isXheAac = (track) => (track.codecs || '').toLowerCase() === 'mp4a.40.42';
-  const isShortcode = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(s) && /[A-Za-z]/.test(s);
+
+  const RESERVED_ROUTES = new Set([
+    'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'direct', 'accounts', 'api', 'graphql',
+  ]);
+  const NON_SHORTCODE_SEGMENTS = new Set([
+    'audio', 'videos', 'following', 'favorites', 'liked_by', 'comments',
+    'saved', 'tagged', 'channel', 'guides', 'highlights', 'create', 'effects',
+  ]);
+
+  const isShortcode = (s) =>
+    typeof s === 'string' &&
+    /^[A-Za-z0-9_-]{8,64}$/.test(s) &&
+    /[A-Za-z]/.test(s) &&
+    !NON_SHORTCODE_SEGMENTS.has(s.toLowerCase());
+
+  const parseIgPostUrl = (rawUrl) => {
+    const s = String(rawUrl || '').trim();
+    if (!s || s === '#') return null;
+    try {
+      const u = new URL(s, location.origin);
+      if (!/(?:^|\.)instagram\.com$/i.test(u.hostname)) return null;
+      const path = u.pathname;
+      if (/\/(?:liked_by|comments)(?:\/|$)/i.test(path)) return null;
+      const m = path.match(/^\/(?:([A-Za-z0-9._]{1,30})\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{6,64})(?:\/|$)/i);
+      if (!m) return null;
+      const urlUser = m[1] ? m[1].toLowerCase() : '';
+      if (urlUser && RESERVED_ROUTES.has(urlUser)) return null;
+      const rawKind = m[2].toLowerCase();
+      const kind = rawKind === 'reels' ? 'reel' : rawKind;
+      const code = m[3];
+      if (NON_SHORTCODE_SEGMENTS.has(code.toLowerCase())) return null;
+      if (!/[A-Za-z]/.test(code)) return null;
+      return { code, kind, urlUser };
+    } catch {
+      return null;
+    }
+  };
+
+  const getPageCode = () => parseIgPostUrl(location.pathname)?.code || '';
+  const getPageKind = () => parseIgPostUrl(location.pathname)?.kind || 'p';
 
   const trackIdentity = (item) => {
     try {
@@ -396,6 +547,31 @@
       if (m) return m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
     } catch {}
     return 'jpg';
+  };
+
+  // 判斷是否為帶簽名參數的 Meta CDN 網址（重試時絕不可附加破快取參數以免破壞簽名）
+  const isSignedMediaUrl = (raw) => {
+    const u = String(raw || '');
+    if (!u) return false;
+    try {
+      const parsed = new URL(u);
+      if (/(?:^|\.)(?:cdninstagram\.com|fbcdn\.net)$/i.test(parsed.hostname)) return true;
+      for (const k of ['oh', 'oe', '_nc_ohc', '_nc_ht', 'efg', 'ccb', 'sig', 'signature']) {
+        if (parsed.searchParams.has(k)) return true;
+      }
+      return /[?&](?:oh|oe|efg|sig|signature)=/i.test(parsed.search);
+    } catch {
+      return /(?:cdninstagram\.com|fbcdn\.net|[?&](?:oh|oe|efg)=)/i.test(u);
+    }
+  };
+
+  let bustSeq = 0;
+  const appendCacheBuster = (url) => {
+    if (!url || isSignedMediaUrl(url)) return url;
+    const clean = String(url).replace(/([?&])download_timestamp=\d+&?/g, '$1').replace(/[?&]$/, '');
+    const now = Date.now();
+    bustSeq = now > bustSeq ? now : bustSeq + 1;
+    return `${clean}${clean.includes('?') ? '&' : '?'}download_timestamp=${bustSeq}`;
   };
 
   const COMMENT_RE = /<!--[\s\S]*?-->/g;
@@ -425,31 +601,46 @@
     queriedIds: new Set(),
   };
 
+  let currentActiveCode = '';
+  const feedFocus = {
+    hoveredCard: null,
+    hoveredScrollY: 0,
+    panelHovered: false,
+    lockedActive: null,
+  };
+
   let uiUpdateTimer = null;
-  const scheduleUiUpdate = () => {
+  const scheduleUiUpdate = (delay = 180) => {
     if (uiUpdateTimer) return;
     uiUpdateTimer = setTimeout(() => {
       uiUpdateTimer = null;
       updateUi();
-    }, 200);
+    }, delay);
   };
 
   const getPostMeta = (code) => {
     if (!code) return null;
     if (!cache.postMetaByCode.has(code)) {
+      if (cache.postMetaByCode.size > 500) {
+        const pageCode = getPageCode();
+        for (const [k] of cache.postMetaByCode) {
+          if (k !== pageCode && k !== currentActiveCode) {
+            cache.postMetaByCode.delete(k);
+            break;
+          }
+        }
+      }
       cache.postMetaByCode.set(code, {
         authors: [],
         isPrivate: code.length > 28 ? true : null,
         isCarousel: false,
         photos: [],
+        createdAt: 0,
+        productType: '',
       });
     }
     return cache.postMetaByCode.get(code);
   };
-
-  const RESERVED_ROUTES = new Set([
-    'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'direct', 'accounts', 'api', 'graphql',
-  ]);
 
   const pushAuthor = (arr, rawName) => {
     const u = normalizeUser(rawName);
@@ -521,7 +712,7 @@
       if (cache.buckets.size > 200) {
         const pageCode = getPageCode();
         for (const [k, v] of cache.buckets) {
-          if (v.code !== pageCode) {
+          if (v.code !== pageCode && v.code !== currentActiveCode) {
             cache.buckets.delete(k);
             break;
           }
@@ -533,6 +724,7 @@
         slideIndex: slideIndex || 0,
         authors: [],
         isPrivate: code && code.length > 28 ? true : null,
+        createdAt: 0,
         videos: [],
         audios: [],
         progressive: [],
@@ -672,6 +864,16 @@
           ? getBucket(key, curCode, ctxSlide)
           : null;
 
+      const rawTs = node.taken_at ?? node.taken_at_timestamp;
+      const ts = parseIgDate(rawTs);
+      if (ts) {
+        if (meta && !meta.createdAt) meta.createdAt = ts;
+        if (targetBucket && !targetBucket.createdAt) targetBucket.createdAt = ts;
+      }
+      if (typeof node.product_type === 'string' && meta && !meta.productType) {
+        meta.productType = node.product_type;
+      }
+
       const primaryCandidates = [node.user, node.owner].filter((o) => o && typeof o === 'object');
       for (const obj of primaryCandidates) {
         if (typeof obj.username === 'string') {
@@ -732,10 +934,15 @@
       ownCode &&
       !ctxSlide &&
       !isItemVideo(node) &&
+      node.media_type !== 2 &&
+      node.media_type !== 8 &&
+      !node.video_duration &&
+      !node.dash_info &&
       (node.media_type === 1 ||
         node.is_video === false ||
         node.__typename === 'GraphImage' ||
-        node.__typename === 'XDTGraphImage')
+        node.__typename === 'XDTGraphImage' ||
+        (Array.isArray(node.image_versions2?.candidates) && node.image_versions2.candidates.length > 0))
     ) {
       const meta = getPostMeta(ownCode);
       const img = extractBestImage(node);
@@ -872,8 +1079,14 @@
     });
   };
 
-  // ====== 純被動旁聽 IG 自身的 fetch / XHR 回應 ======
-  const hookNetworkPassive = () => {
+  const onSpaRouteChange = () => {
+    feedFocus.hoveredCard = null;
+    feedFocus.lockedActive = null;
+    scheduleUiUpdate(120);
+  };
+
+  // ====== 純被動旁聽 IG 自身的 fetch / XHR 回應 + SPA 路由監聽 ======
+  const hookNetworkAndHistoryPassive = () => {
     const isIgApi = (u) => /\/(?:api\/)?graphql|\/api\/v1\//i.test(String(u || ''));
 
     const origFetch = pageWin.fetch;
@@ -915,8 +1128,31 @@
         return origSend.apply(this, args);
       };
     }
+
+    try {
+      const hist = pageWin.history;
+      if (hist) {
+        const origPush = hist.pushState;
+        const origReplace = hist.replaceState;
+        if (typeof origPush === 'function') {
+          hist.pushState = function (...args) {
+            const ret = origPush.apply(this, args);
+            onSpaRouteChange();
+            return ret;
+          };
+        }
+        if (typeof origReplace === 'function') {
+          hist.replaceState = function (...args) {
+            const ret = origReplace.apply(this, args);
+            onSpaRouteChange();
+            return ret;
+          };
+        }
+      }
+      window.addEventListener('popstate', onSpaRouteChange);
+    } catch {}
   };
-  hookNetworkPassive();
+  hookNetworkAndHistoryPassive();
 
   // ====== 手動單次 API 查詢（附冷卻、單片去重與自動熔斷）======
   const isRestrictedRedirect = (url) => {
@@ -951,13 +1187,13 @@
     showToast(`⛔ 熔斷保護觸發（${reason}）：本次已停用 API 查詢，請先確認 IG 帳號狀態且勿重試`, true, 9000);
   };
 
-  const resolveCurrentMediaId = () => {
-    const pageCode = getPageCode();
-    if (!pageCode) return { pageCode: '', mediaId: '' };
+  const resolveCurrentMediaId = (targetCode = '') => {
+    const ctxCode = targetCode || getPageCode();
+    if (!ctxCode) return { pageCode: '', mediaId: '' };
     scanScriptTags();
-    const cachedId = cache.codeToId.get(pageCode);
-    if (cachedId && /^\d{6,}$/.test(cachedId)) return { pageCode, mediaId: cachedId };
-    return { pageCode, mediaId: shortcodeToPk(pageCode) };
+    const cachedId = cache.codeToId.get(ctxCode);
+    if (cachedId && /^\d{6,}$/.test(cachedId)) return { pageCode: ctxCode, mediaId: cachedId };
+    return { pageCode: ctxCode, mediaId: shortcodeToPk(ctxCode) };
   };
 
   const handleManualApiLookup = async () => {
@@ -971,9 +1207,10 @@
       return;
     }
 
-    const { pageCode, mediaId } = resolveCurrentMediaId();
+    const ctx = getCurrentCandidates();
+    const { pageCode, mediaId } = resolveCurrentMediaId(ctx.activeCode);
     if (!pageCode || !mediaId) {
-      showToast('請先打開單篇貼文或 Reel 頁面（/p/ 或 /reel/）再點「⚠️ 查API」', true);
+      showToast('請先打開單篇貼文／Reel，或聚焦動態流中的貼文後再點「⚠️ 查API」', true);
       return;
     }
     if (apiState.queriedIds.has(mediaId)) {
@@ -1084,16 +1321,20 @@
     }
   };
 
-  // ====== 彙整、共創備援、輪播分桶與照片提取 ======
-  const getPageCode = () =>
-    (location.pathname.match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{6,})/) || [])[1] || '';
-
+  // ====== 彙整、首頁瀑布流／燈箱偵測、共創備援、輪播分桶與照片提取 ======
   const getUrlUsername = () => {
     const m = location.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/(?:p|reel|reels|tv)\//);
     if (m && !RESERVED_ROUTES.has(m[1].toLowerCase())) return m[1].toLowerCase();
     const s = location.pathname.match(/^\/stories\/([A-Za-z0-9._]{1,30})\//);
     if (s && s[1].toLowerCase() !== 'highlights') return s[1].toLowerCase();
     return '';
+  };
+
+  const getProfilePageUsername = () => {
+    const m = location.pathname.match(/^\/([A-Za-z0-9._]{1,30})(?:\/(?:reels|tagged|channel))?\/?$/);
+    if (!m) return '';
+    const u = m[1].toLowerCase();
+    return RESERVED_ROUTES.has(u) ? '' : u;
   };
 
   const getFallbackAuthors = (pageCode) => {
@@ -1112,16 +1353,253 @@
     return found;
   };
 
-  const getCleanUrl = (pageCode) => {
-    if (pageCode) {
-      const kind = location.pathname.includes('/reel')
-        ? 'reel'
-        : location.pathname.includes('/tv/')
-        ? 'tv'
-        : 'p';
-      return `https://www.instagram.com/${kind}/${pageCode}/`;
+  const getCleanUrl = (code, kindHint = '') => {
+    if (code) {
+      let kind = kindHint;
+      if (!kind) {
+        if (location.pathname.includes('/reel')) kind = 'reel';
+        else if (location.pathname.includes('/tv/')) kind = 'tv';
+        else {
+          const meta = cache.postMetaByCode.get(code);
+          kind = meta?.productType === 'clips' ? 'reel' : 'p';
+        }
+      }
+      if (kind === 'reels') kind = 'reel';
+      if (kind !== 'reel' && kind !== 'tv') kind = 'p';
+      return `https://www.instagram.com/${kind}/${code}/`;
     }
     return `${location.origin}${location.pathname}`;
+  };
+
+  const isElementVisibleInViewport = (el, vw, vh, minW = 1, minH = 1) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < minW || rect.height < minH) return null;
+    if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) return null;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return null;
+    return rect;
+  };
+
+  const pickLargestSrcFromImg = (img) => {
+    const candidates = [];
+    const srcset = img.getAttribute?.('srcset') || img.srcset || '';
+    if (srcset) {
+      for (const part of srcset.split(',')) {
+        const seg = part.trim();
+        if (!seg) continue;
+        const pieces = seg.split(/\s+/);
+        const u = pieces[0];
+        const desc = pieces[1] || '';
+        const w = desc.endsWith('w') ? parseInt(desc, 10) || 0 : 0;
+        if (u && u.startsWith('https://')) candidates.push({ url: u, width: w });
+      }
+    }
+    const cur = img.currentSrc || img.src || img.getAttribute?.('src') || '';
+    if (cur && cur.startsWith('https://')) {
+      candidates.push({ url: cur, width: Number(img.naturalWidth) || 0 });
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b.width - a.width);
+    return candidates[0];
+  };
+
+  const extractDomPhotosFromArticle = (article) => {
+    if (!article) return [];
+    const photos = [];
+    const seenPaths = new Set();
+    const imgs = article.querySelectorAll('img');
+    for (const img of imgs) {
+      if (img.closest(`a[href*="/liked_by/"], #${PANEL_ROOT_ID}`)) continue;
+      const alt = img.getAttribute?.('alt') || img.alt || '';
+      if (/大頭貼|profile picture|avatar/i.test(alt)) continue;
+      const rect = img.getBoundingClientRect?.() || { width: 0, height: 0 };
+      if ((rect.width > 0 && rect.width < 140) || (rect.height > 0 && rect.height < 140)) continue;
+      if (rect.width === 0 && rect.height === 0) {
+        try {
+          if (getComputedStyle(img).display === 'none') continue;
+        } catch {}
+        const nw = Number(img.naturalWidth) || Number(img.width) || 0;
+        const nh = Number(img.naturalHeight) || Number(img.height) || 0;
+        if ((nw > 0 && nw < 150) || (nh > 0 && nh < 150)) continue;
+      }
+      const best = pickLargestSrcFromImg(img);
+      if (!best) continue;
+      const pPath = urlPathname(best.url);
+      if (seenPaths.has(pPath)) continue;
+      seenPaths.add(pPath);
+      photos.push({
+        url: best.url,
+        width: best.width || Number(img.naturalWidth) || 0,
+        height: Number(img.naturalHeight) || 0,
+        slideIndex: photos.length + 1,
+      });
+    }
+    return photos;
+  };
+
+  const extractFeedArticleMeta = (article, isModal = false) => {
+    if (!article) return null;
+    const timeEl = article.querySelector('time[datetime]') || article.querySelector('time');
+    const timeLink = timeEl?.closest?.('a[href]') || null;
+
+    let code = '';
+    let kind = '';
+    const authors = [];
+
+    if (timeLink) {
+      const tp = parseIgPostUrl(timeLink.getAttribute?.('href') || timeLink.href || '');
+      if (tp) {
+        code = tp.code;
+        kind = tp.kind;
+        if (tp.urlUser) pushAuthor(authors, tp.urlUser);
+      }
+    }
+
+    const links = article.querySelectorAll('a[href]');
+    for (const a of links) {
+      const rawHref = a.getAttribute?.('href') || a.href || '';
+      const parsed = parseIgPostUrl(rawHref);
+      if (parsed) {
+        if (!code) {
+          code = parsed.code;
+          kind = parsed.kind;
+          if (parsed.urlUser) pushAuthor(authors, parsed.urlUser);
+        } else if (parsed.code === code) {
+          if (parsed.kind === 'reel' || parsed.kind === 'tv') kind = parsed.kind;
+          if (parsed.urlUser) pushAuthor(authors, parsed.urlUser);
+        }
+        continue;
+      }
+
+      if (timeLink && typeof a.compareDocumentPosition === 'function') {
+        const isBeforeTime = Boolean(a.compareDocumentPosition(timeLink) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (!isBeforeTime) continue;
+        try {
+          const u = new URL(rawHref, location.origin);
+          if (!/(?:^|\.)instagram\.com$/i.test(u.hostname)) continue;
+          if (u.search.includes('a_mpk=')) continue;
+          const um = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+          if (um && !RESERVED_ROUTES.has(um[1].toLowerCase())) {
+            pushAuthor(authors, um[1]);
+          }
+        } catch {}
+      }
+    }
+
+    if (!code) return null;
+
+    const createdAt = parseIgDate(timeEl?.getAttribute?.('datetime') || '');
+    const hasVideo = Boolean(article.querySelector('video'));
+    const slideCountHint = article.querySelectorAll('button[aria-label^="Go to slide"], div[aria-label^="Go to slide"]').length;
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const rect = article.getBoundingClientRect();
+    let mediaRect = rect;
+    const mediaEl = article.querySelector('video') || article.querySelector('ul') || null;
+    if (mediaEl) {
+      const mr = isElementVisibleInViewport(mediaEl, vw, vh, 80, 80);
+      if (mr) mediaRect = mr;
+    } else {
+      for (const img of article.querySelectorAll('img')) {
+        if (img.closest(`a[href*="/liked_by/"], #${PANEL_ROOT_ID}`)) continue;
+        const alt = img.getAttribute?.('alt') || '';
+        if (/大頭貼|profile picture|avatar/i.test(alt)) continue;
+        const ir = isElementVisibleInViewport(img, vw, vh, 120, 120);
+        if (ir) {
+          mediaRect = ir;
+          break;
+        }
+      }
+    }
+
+    return {
+      code,
+      kind: kind || 'p',
+      authors,
+      createdAt,
+      hasVideo,
+      slideCountHint,
+      isModal,
+      card: article,
+      rect,
+      mediaRect,
+    };
+  };
+
+  const detectActiveFeedPost = () => {
+    try {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 720;
+
+      if (feedFocus.panelHovered && feedFocus.lockedActive && document.body?.contains(feedFocus.lockedActive.card)) {
+        const refreshed = extractFeedArticleMeta(feedFocus.lockedActive.card, feedFocus.lockedActive.isModal);
+        if (refreshed) {
+          feedFocus.lockedActive = refreshed;
+          return refreshed;
+        }
+      }
+
+      // 優先級 1：貼文彈窗／全螢幕燈箱 ([role="dialog"])
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      for (const dlg of dialogs) {
+        if (dlg.id === PANEL_ROOT_ID || dlg.closest(`#${PANEL_ROOT_ID}`) || dlg.querySelector(`#${PANEL_ROOT_ID}`)) continue;
+        const dRect = isElementVisibleInViewport(dlg, vw, vh, 200, 160);
+        if (!dRect) continue;
+        const target = dlg.querySelector('article') || dlg;
+        const meta = extractFeedArticleMeta(target, true);
+        if (meta) {
+          feedFocus.lockedActive = meta;
+          return meta;
+        }
+      }
+
+      // 優先級 2：首頁瀑布流可視貼文卡片 (<article>)
+      let cards = document.querySelectorAll('main article');
+      if (!cards.length) cards = document.querySelectorAll('article');
+      if (!cards.length) {
+        feedFocus.lockedActive = null;
+        return null;
+      }
+
+      const focusY = vh * 0.42;
+      const candidates = [];
+      for (const card of cards) {
+        if (card.closest(`#${PANEL_ROOT_ID}`)) continue;
+        const rect = isElementVisibleInViewport(card, vw, vh, 120, 80);
+        if (!rect || rect.bottom <= 56 || rect.top >= vh - 56) continue;
+        const meta = extractFeedArticleMeta(card, false);
+        if (!meta) continue;
+        candidates.push(meta);
+      }
+
+      if (!candidates.length) {
+        feedFocus.lockedActive = null;
+        return null;
+      }
+
+      const hoveredMatch = feedFocus.hoveredCard
+        ? candidates.find((c) => c.card === feedFocus.hoveredCard)
+        : null;
+      let chosen = hoveredMatch;
+      if (!chosen) {
+        let bestDist = Infinity;
+        for (const c of candidates) {
+          const mr = c.mediaRect || c.rect;
+          const midY = (mr.top + mr.bottom) / 2;
+          const dist = Math.abs(midY - focusY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            chosen = c;
+          }
+        }
+      }
+      feedFocus.lockedActive = chosen || null;
+      return chosen || null;
+    } catch {
+      return null;
+    }
   };
 
   const getMergedBuckets = () => {
@@ -1132,6 +1610,7 @@
     const mergeInto = (target, src) => {
       if (src.isPrivate === true) target.isPrivate = true;
       else if (target.isPrivate === null && src.isPrivate === false) target.isPrivate = false;
+      if (!target.createdAt && src.createdAt) target.createdAt = src.createdAt;
       (src.authors || []).forEach((u) => pushAuthor(target.authors, u));
       src.videos.forEach((v) => addTrack(target.videos, { ...v }));
       src.audios.forEach((a) => addTrack(target.audios, { ...a }));
@@ -1151,6 +1630,7 @@
             slideIndex: slideIdx,
             authors: [],
             isPrivate: code.length > 28 ? true : null,
+            createdAt: 0,
             videos: [],
             audios: [],
             progressive: [],
@@ -1164,6 +1644,7 @@
           slideIndex: slideIdx,
           authors: [],
           isPrivate: raw.isPrivate ?? null,
+          createdAt: 0,
           videos: [],
           audios: [],
           progressive: [],
@@ -1186,6 +1667,7 @@
         meta.authors.forEach((u) => pushAuthor(b.authors, u));
         if (meta.isPrivate === true) b.isPrivate = true;
         else if (b.isPrivate === null && meta.isPrivate === false) b.isPrivate = false;
+        if (!b.createdAt && meta.createdAt) b.createdAt = meta.createdAt;
         b.isCarousel = meta.isCarousel;
         b.photos = meta.photos || [];
       } else {
@@ -1217,15 +1699,59 @@
 
   const getCurrentCandidates = () => {
     const pageCode = getPageCode();
+    const isStory = location.pathname.startsWith('/stories/');
+    const activeFeed = !pageCode && !isStory ? detectActiveFeedPost() : null;
+    const activeCode = pageCode || activeFeed?.code || '';
+    const activeKind = pageCode ? getPageKind() : (activeFeed?.kind || 'p');
+    const isFeed = Boolean(!pageCode && !isStory && activeFeed);
+    currentActiveCode = activeCode;
+
     const all = getMergedBuckets();
-    const postMeta = pageCode ? cache.postMetaByCode.get(pageCode) || null : null;
-    const matched = pageCode ? all.filter((b) => b.code === pageCode) : all;
-    const candidates = pageCode ? matched : all;
-    const pagePhotos =
+    const postMeta = activeCode ? cache.postMetaByCode.get(activeCode) || null : null;
+    const matched = activeCode ? all.filter((b) => b.code === activeCode) : [];
+    const candidates = activeCode ? matched : isStory ? all : [];
+
+    let pagePhotos =
       postMeta?.photos?.length && (postMeta.isCarousel || candidates.length === 0)
         ? postMeta.photos
         : [];
-    return { pageCode, candidates, all, postMeta, pagePhotos };
+    let isDomFallbackPhoto = false;
+    if (!pagePhotos.length && activeFeed && !candidates.length && !activeFeed.hasVideo) {
+      const domPhotos = extractDomPhotosFromArticle(activeFeed.card);
+      if (domPhotos.length) {
+        pagePhotos = domPhotos;
+        isDomFallbackPhoto = true;
+      }
+    }
+
+    const authors = [];
+    const addAuthors = (arr) => (arr || []).forEach((u) => pushAuthor(authors, u));
+    addAuthors(candidates[0]?.authors);
+    addAuthors(postMeta?.authors);
+    addAuthors(activeFeed?.authors);
+    if (!authors.length) addAuthors(getFallbackAuthors(activeCode));
+
+    const createdAt =
+      candidates[0]?.createdAt ||
+      postMeta?.createdAt ||
+      activeFeed?.createdAt ||
+      0;
+
+    return {
+      pageCode,
+      activeCode,
+      activeKind,
+      isFeed,
+      isStory,
+      activeFeed,
+      candidates,
+      all,
+      postMeta,
+      pagePhotos,
+      authors,
+      createdAt,
+      isDomFallbackPhoto,
+    };
   };
 
   const formatAuthorsBadge = (authors) => {
@@ -1254,11 +1780,11 @@
     return { isMixed: false, isMultiVideo: false, text: '', short: '' };
   };
 
-  const getRecommendation = (candidates, pageCode, pagePhotos) => {
+  const getRecommendation = (candidates, pageCode, pagePhotos, ctxAuthors = null) => {
     const b = candidates[0];
     const isStory = location.pathname.startsWith('/stories/');
     const comp = getCompositionText(candidates, pagePhotos);
-    const authors = b.authors || [];
+    const authors = ctxAuthors?.length ? ctxAuthors : (b.authors || []);
     const authorLabel = authors.length
       ? authors.length === 1
         ? `@${authors[0]}`
@@ -1350,9 +1876,14 @@
     return { track: xhe[0], note: 'xHE-AAC (唯一音軌)' };
   };
 
-  const buildFfmpegCommand = (b, { preferXheAac = false, idxSuffix = '' } = {}) => {
-    const authors = b.authors?.length ? b.authors : getFallbackAuthors(b.code);
-    const outFile = buildMediaFilename(authors, b.code || b.id, idxSuffix, 'mp4');
+  const buildFfmpegCommand = (b, { preferXheAac = false, idxSuffix = '', fallbackAuthors = null, fallbackCreatedAt = 0 } = {}) => {
+    const authors = b.authors?.length
+      ? b.authors
+      : fallbackAuthors?.length
+      ? fallbackAuthors
+      : getFallbackAuthors(b.code);
+    const createdAt = b.createdAt || fallbackCreatedAt || 0;
+    const outFile = buildMediaFilename(authors, b.code || b.id, idxSuffix, 'mp4', createdAt);
     const outFullPath = `${OUT_DIR.replace(/[\\/]+$/, '')}\\${outFile}`;
     const outArg = psPathQuote(outFullPath);
     const ref = "-referer 'https://www.instagram.com/'";
@@ -1415,105 +1946,559 @@
     return { chosen, suffix };
   };
 
-  // ====== 照片批次開啟背景分頁 & 批次瀏覽器另存 ======
-  const handleOpenAllPhotos = async () => {
-    const { pagePhotos } = getCurrentCandidates();
-    if (!pagePhotos.length) {
-      showToast('本頁未偵測到照片原圖（若是剛滑進來的貼文，可按 F5 重整）', true);
-      return;
-    }
-    const hasGmTab = typeof GM_openInTab === 'function';
-    showToast(`🖼️ 正在於背景依序開啟 ${pagePhotos.length} 張原圖分頁...`);
-
-    for (let i = pagePhotos.length - 1; i >= 0; i--) {
-      const ph = pagePhotos[i];
-      if (hasGmTab) {
-        GM_openInTab(ph.url, { active: false, insert: true, setParent: true });
-      } else {
-        window.open(ph.url, '_blank', 'noopener');
-      }
-      if (i > 0) await sleep(60);
-    }
-    showToast(`✓ 已於背景開啟 ${pagePhotos.length} 張照片原圖分頁`);
+  // ====== 照片進度條另存引擎（魔術位元組驗證 + 簽名網址保護 + 失敗單獨重試）+ 背景分頁開啟 ======
+  const fmtBytes = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 100 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1048576) return `${Math.round(n / 1024)} KB`;
+    if (n < 10 * 1048576) return `${(n / 1048576).toFixed(2)} MB`;
+    if (n < 100 * 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+    if (n < 1073741824) return `${Math.round(n / 1048576)} MB`;
+    return `${(n / 1073741824).toFixed(2)} GB`;
   };
 
-  const downloadOnePhoto = (url, filename) =>
+  const fmtByteProgress = (loaded, total) => {
+    const l = Math.max(0, Number(loaded) || 0);
+    const t = Math.max(0, Number(total) || 0);
+    if (t > 0) {
+      if (t >= 1073741824) return `${(l / 1073741824).toFixed(2)}/${(t / 1073741824).toFixed(2)} GB`;
+      if (t >= 100 * 1048576) return `${Math.round(l / 1048576)}/${Math.round(t / 1048576)} MB`;
+      if (t >= 1048576) return `${(l / 1048576).toFixed(1)}/${(t / 1048576).toFixed(1)} MB`;
+      if (t >= 100 * 1024) return `${Math.round(l / 1024)}/${Math.round(t / 1024)} KB`;
+      if (t >= 1024) return `${(l / 1024).toFixed(1)}/${(t / 1024).toFixed(1)} KB`;
+      return `${Math.round(l)}/${Math.round(t)} B`;
+    }
+    return l > 0 ? `已接收 ${fmtBytes(l)}` : '連線中...';
+  };
+
+  const fmtSpeed = (bytesPerSec) => {
+    const bps = Number(bytesPerSec) || 0;
+    if (!Number.isFinite(bps) || bps <= 0) return '';
+    if (bps < 1024) return `${Math.round(bps)} B/s`;
+    if (bps < 100 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+    if (bps < 1048576) return `${Math.round(bps / 1024)} KB/s`;
+    if (bps < 10 * 1048576) return `${(bps / 1048576).toFixed(2)} MB/s`;
+    return `${(bps / 1048576).toFixed(1)} MB/s`;
+  };
+
+  const fmtElapsed = (ms) => {
+    const sec = Math.max(0, Number(ms) || 0) / 1000;
+    if (sec < 10) return `${sec.toFixed(1)}s`;
+    if (sec < 60) return `${Math.round(sec)}s`;
+    const m = Math.floor(sec / 60);
+    const s = Math.round(sec % 60);
+    return s > 0 ? `${m}m${s}s` : `${m}m`;
+  };
+
+  const createSpeedEstimator = (windowMs = 1500) => {
+    let startedAt = Date.now();
+    let lastLoaded = 0;
+    let samples = [{ t: startedAt, bytes: 0 }];
+    const reset = (now = Date.now()) => {
+      startedAt = now;
+      lastLoaded = 0;
+      samples = [{ t: now, bytes: 0 }];
+    };
+    const update = (loaded, total = 0, now = Date.now()) => {
+      const l = Math.max(0, Number(loaded) || 0);
+      const t = Math.max(0, Number(total) || 0);
+      if (l < lastLoaded) reset(now);
+      lastLoaded = l;
+      samples.push({ t: now, bytes: l });
+      while (samples.length > 2 && now - samples[1].t > windowMs) samples.shift();
+      const anchor = samples[0];
+      const dtMs = now - anchor.t;
+      const dBytes = l - anchor.bytes;
+      let speedBps = 0;
+      if (dtMs >= 120 && dBytes > 0) speedBps = (dBytes * 1000) / dtMs;
+      else if (t > 0 && l >= t && l > 0) speedBps = (l * 1000) / Math.max(now - startedAt, 100);
+      const pct = t > 0 ? Math.min(100, Math.round((l / t) * 100)) : null;
+      return {
+        pct,
+        sizeText: fmtByteProgress(l, t),
+        speedBps,
+        speedText: fmtSpeed(speedBps),
+        elapsedMs: Math.max(0, now - startedAt),
+      };
+    };
+    return { reset, update };
+  };
+
+  const isImageBlobValid = async (blob) => {
+    if (!blob || blob.size < 256) return false;
+    const type = String(blob.type || '').toLowerCase();
+    if (type.includes('text/html') || type.includes('application/json') || type.includes('text/plain')) return false;
+    try {
+      const buf = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+      if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true; // JPEG
+      if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true; // PNG
+      if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true; // GIF
+      if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return true; // WEBP/RIFF
+      if (buf[0] === 0x42 && buf[1] === 0x4d) return true; // BMP
+      if (buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) return true; // HEIC/AVIF
+      const head = String.fromCharCode(...buf.slice(0, 6)).trim().toLowerCase();
+      if (head.startsWith('<') || head.startsWith('{')) return false;
+      return type.startsWith('image/');
+    } catch {
+      return type.startsWith('image/');
+    }
+  };
+
+  const fetchBlobOnce = (url, timeoutMs = 30000, onProgress = null) =>
     new Promise((resolve, reject) => {
-      if (typeof GM_download !== 'function') {
-        reject(new Error('目前的腳本管理器不支援 GM_download'));
+      if (typeof GM_xmlhttpRequest !== 'function') {
+        reject(new Error('腳本管理器未啟用 GM_xmlhttpRequest'));
         return;
       }
       let settled = false;
+      let req = null;
       const done = (fn, arg) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        clearTimeout(hardTimer);
         fn(arg);
       };
-      const timer = setTimeout(() => done(reject, new Error('逾時')), 20000);
+      const hardTimer = setTimeout(() => {
+        try { req?.abort?.(); } catch {}
+        done(reject, Object.assign(new Error('連線逾時 (hard)'), { retryable: true }));
+      }, timeoutMs + 5000);
+
       try {
-        GM_download({
+        req = GM_xmlhttpRequest({
+          method: 'GET',
           url,
-          name: filename,
-          saveAs: PHOTO_SAVE_AS_DIALOG,
+          responseType: 'blob',
           headers: { Referer: 'https://www.instagram.com/' },
-          onload: () => done(resolve),
-          onerror: (err) => done(reject, new Error(err?.error || err?.details || '下載失敗')),
-          ontimeout: () => done(reject, new Error('連線逾時')),
+          timeout: timeoutMs,
+          onprogress: (e) => {
+            if (onProgress && e && typeof e.loaded === 'number') onProgress(e.loaded, e.total || 0);
+          },
+          onload: (res) => {
+            if (res.status < 200 || res.status >= 300 || !res.response) {
+              const retryable = res.status >= 500 || res.status === 0 || res.status === 408 || res.status === 429;
+              done(reject, Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, retryable }));
+              return;
+            }
+            const blob = res.response;
+            if (!blob || blob.size === 0) {
+              done(reject, Object.assign(new Error('CDN 回傳空檔 (0B)'), { retryable: true }));
+              return;
+            }
+            const rawHeaders = String(res.responseHeaders || '');
+            const mLen = rawHeaders.match(/^content-length:\s*(\d+)/im);
+            const want = mLen ? Number(mLen[1]) : 0;
+            if (want > 0 && blob.size > 0 && blob.size < want) {
+              done(reject, Object.assign(new Error(`下載不完整 (${blob.size}/${want})`), { retryable: true }));
+              return;
+            }
+            const mCt = rawHeaders.match(/^content-type:\s*([^\r\n;]+)/im);
+            const contentType = mCt ? mCt[1].trim().toLowerCase() : String(blob.type || '').toLowerCase();
+            if (onProgress && blob.size > 0) {
+              try { onProgress(blob.size, want || blob.size); } catch {}
+            }
+            done(resolve, { blob, contentType, finalUrl: res.finalUrl || url, status: res.status });
+          },
+          onerror: () => done(reject, Object.assign(new Error('網路錯誤'), { retryable: true })),
+          ontimeout: () => done(reject, Object.assign(new Error('連線逾時'), { retryable: true })),
         });
       } catch (e) {
         done(reject, e);
       }
     });
 
-  const handleDownloadAllPhotos = async () => {
+  const fetchBlobWithReferer = async (url, timeoutMs = 30000, onProgress = null, maxAttempts = 3, forceBustFirst = false) => {
+    let lastErr = new Error('下載失敗');
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const needBust = attempt > 1 || forceBustFirst;
+      const targetUrl = needBust ? appendCacheBuster(url) : url;
+      try {
+        return await fetchBlobOnce(targetUrl, timeoutMs, onProgress);
+      } catch (e) {
+        lastErr = e;
+        if (!e?.retryable || attempt >= maxAttempts) break;
+        await sleep(500);
+      }
+    }
+    throw lastErr;
+  };
+
+  const saveBlobViaAnchor = (blob, filename) => {
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); }, 2000);
+    const revokeMs = blob && blob.size >= 5 * 1024 * 1024 ? 300000 : 120000;
+    setTimeout(() => { try { URL.revokeObjectURL(objUrl); } catch {} }, revokeMs);
+  };
+
+  const saveBlobSmart = (blob, filename) =>
+    new Promise((resolve) => {
+      if (PHOTO_SAVE_AS_DIALOG && typeof GM_download === 'function' && blob.size < 8 * 1024 * 1024) {
+        const objUrl = URL.createObjectURL(blob);
+        let settled = false;
+        const done = (ok) => {
+          if (settled) return;
+          settled = true;
+          setTimeout(() => { try { URL.revokeObjectURL(objUrl); } catch {} }, 30000);
+          if (!ok) saveBlobViaAnchor(blob, filename);
+          resolve();
+        };
+        try {
+          const ret = GM_download({
+            url: objUrl,
+            name: filename,
+            saveAs: true,
+            onload: () => done(true),
+            onerror: () => done(false),
+            ontimeout: () => done(false),
+          });
+          if (ret === false) done(false);
+        } catch {
+          done(false);
+        }
+        return;
+      }
+      saveBlobViaAnchor(blob, filename);
+      resolve();
+    });
+
+  const downloadUrlViaGM = (url, filename, timeoutMs = 30000, onProgress = null) =>
+    new Promise((resolve, reject) => {
+      if (typeof GM_download !== 'function') {
+        reject(new Error('目前的腳本管理器不支援 GM_download'));
+        return;
+      }
+      let settled = false;
+      let lastLoaded = 0;
+      let lastTotal = 0;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+      const timer = setTimeout(() => done(reject, new Error('逾時')), timeoutMs);
+      try {
+        const ret = GM_download({
+          url,
+          name: filename,
+          saveAs: PHOTO_SAVE_AS_DIALOG,
+          conflictAction: 'uniquify',
+          headers: { Referer: 'https://www.instagram.com/' },
+          onprogress: (e) => {
+            if (e && typeof e.loaded === 'number') {
+              lastLoaded = e.loaded;
+              lastTotal = e.total || 0;
+              if (onProgress) onProgress(lastLoaded, lastTotal);
+            }
+          },
+          onload: () => {
+            if (lastTotal > 0 && lastLoaded > 0 && lastLoaded < lastTotal) {
+              done(reject, new Error(`位元組不完整 (${lastLoaded}/${lastTotal})`));
+              return;
+            }
+            done(resolve, { size: lastLoaded || lastTotal || 0 });
+          },
+          onerror: (err) => done(reject, new Error(err?.error || err?.details || '下載失敗')),
+          ontimeout: () => done(reject, new Error('連線逾時')),
+        });
+        if (ret === false) done(reject, new Error('GM_download rejected'));
+      } catch (e) {
+        done(reject, e);
+      }
+    });
+
+  const downloadOnePhoto = async (url, filename, opts = {}) => {
+    if (typeof GM_xmlhttpRequest === 'function') {
+      const targetUrl = opts?.forceBustFirst ? appendCacheBuster(url) : url;
+      const { blob } = await fetchBlobWithReferer(targetUrl, 30000, opts?.onProgress || null, 3, opts?.forceBustFirst);
+      if (!(await isImageBlobValid(blob))) {
+        throw new Error('回傳非有效圖片格式（可能連結已過期）');
+      }
+      await saveBlobSmart(blob, filename);
+      return { size: blob?.size || 0, finalName: filename };
+    }
+    const targetUrl = opts?.forceBustFirst ? appendCacheBuster(url) : url;
+    const res = await downloadUrlViaGM(targetUrl, filename, 30000, opts?.onProgress || null);
+    return { ...res, finalName: filename };
+  };
+
+  const buildPhotoTasks = (ctx) => {
+    const { activeCode, postMeta, pagePhotos, authors, createdAt } = ctx;
+    return (pagePhotos || []).map((ph, i) => {
+      const ext = guessImageExt(ph.url);
+      const slideNo = ph.slideIndex || i + 1;
+      const needIndex = pagePhotos.length > 1 || Boolean(postMeta?.isCarousel) || (ph.slideIndex || 0) > 1;
+      const suffix = needIndex ? `_p${slideNo}` : '';
+      return {
+        label: `p${slideNo}`,
+        url: ph.url,
+        slideIndex: slideNo,
+        filename: buildMediaFilename(authors, activeCode || 'photo', suffix, ext, createdAt),
+      };
+    });
+  };
+
+  let openTabBusy = false;
+  const openPhotoTasksInBackgroundTabs = async (tasks) => {
+    if (!tasks || !tasks.length) return { opened: 0, failedOpenTasks: [] };
+    if (openTabBusy) {
+      showToast('正在開啟背景分頁，請稍候...', true);
+      return { opened: 0, failedOpenTasks: [], skipped: true };
+    }
+    openTabBusy = true;
+    const hasGmTab = typeof GM_openInTab === 'function';
+    let opened = 0;
+    const failedOpenTasks = [];
+    try {
+      showToast(`🖼️ 正在於背景依序開啟 ${tasks.length} 張原圖分頁...`, false, 15000);
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        const task = tasks[i];
+        let ok = false;
+        if (hasGmTab) {
+          try {
+            GM_openInTab(task.url, { active: false, insert: true, setParent: true });
+            ok = true;
+          } catch {}
+        }
+        if (!ok) {
+          try {
+            const win = window.open(task.url, '_blank', 'noopener');
+            if (win) ok = true;
+          } catch {}
+        }
+        if (ok) opened++;
+        else failedOpenTasks.push(task);
+        if (i > 0) await sleep(60);
+      }
+      failedOpenTasks.reverse();
+      return { opened, failedOpenTasks };
+    } finally {
+      openTabBusy = false;
+    }
+  };
+
+  const handleOpenAllPhotos = async () => {
+    const ctx = getCurrentCandidates();
+    if (!ctx.pagePhotos.length) {
+      showToast('本頁未偵測到照片原圖（若是剛滑進來的貼文，可點「⚠️ 查API」或按 F5 重整）', true);
+      return;
+    }
+    const tasks = buildPhotoTasks(ctx);
+    const res = await openPhotoTasksInBackgroundTabs(tasks);
+    if (res?.skipped) return;
+    if (res.failedOpenTasks.length === 0) {
+      showToast(`✓ 已於背景開啟 ${res.opened} 張照片原圖分頁`, false, 5000);
+    } else {
+      const labels = res.failedOpenTasks.map((t) => t.label).join('、');
+      showToast(`⚠️ 已開啟 ${res.opened} 張、遭阻擋 ${res.failedOpenTasks.length} 張（${labels}）`, true, 7000);
+    }
+  };
+
+  const formatFailedItemsSummary = (failedTasks) => {
+    const labels = failedTasks.map((t) => t.label);
+    const detailTitle = failedTasks.map((t) => `${t.label}：${t.error || '失敗'}`).join('\n');
+    const summaryText =
+      failedTasks.length === 1 && failedTasks[0].error
+        ? `${failedTasks[0].label}｜${failedTasks[0].error}`
+        : labels.join('、');
+    return { labelsText: labels.join('、'), summaryText, detailTitle };
+  };
+
+  const createDownloadStatusReporter = ({ ownerKey = '', titleText = '', initialMeta = '連線中...', barColor = '#0095f6' } = {}) => {
+    const startedAt = Date.now();
+    let lastProgressAt = startedAt;
+    let lastRenderAt = 0;
+    let lastLoaded = 0;
+    let lastTotal = 0;
+    let stopped = false;
+    const estimator = createSpeedEstimator(1500);
+
+    showToast(titleText, false, 0, {
+      sticky: true,
+      allowClose: false,
+      ownerKey,
+      meta: initialMeta,
+      metaColor: '#9dd9ff',
+      progressPct: 0,
+      barColor,
+    });
+
+    const timer = setInterval(() => {
+      if (stopped) return;
+      const now = Date.now();
+      const idleMs = now - lastProgressAt;
+      if (idleMs < 1500) return;
+      if (lastLoaded === 0) {
+        updateToastProgress({ meta: `等待 CDN 回應 (${Math.round((now - startedAt) / 1000)}s)...`, metaColor: '#fde68a' });
+      } else {
+        const pct = lastTotal > 0 ? Math.min(100, Math.round((lastLoaded / lastTotal) * 100)) : null;
+        const pctPrefix = pct !== null ? `${pct}% · ` : '';
+        updateToastProgress({
+          meta: `${pctPrefix}${fmtByteProgress(lastLoaded, lastTotal)} · 0 KB/s (等待 CDN ${Math.round(idleMs / 1000)}s)`,
+          metaColor: '#fde68a',
+        });
+      }
+    }, 500);
+
+    const onProgress = (loaded, total = 0) => {
+      if (stopped) return;
+      const now = Date.now();
+      const hadBytes = lastLoaded > 0;
+      lastProgressAt = now;
+      lastLoaded = Math.max(0, Number(loaded) || 0);
+      lastTotal = Math.max(0, Number(total) || 0);
+      const st = estimator.update(lastLoaded, lastTotal, now);
+      const isComplete = lastTotal > 0 && lastLoaded >= lastTotal;
+      if (hadBytes && !isComplete && now - lastRenderAt < 120) return;
+      lastRenderAt = now;
+      const pctPrefix = st.pct !== null ? `${st.pct}% · ` : '';
+      const speedSuffix = st.speedText ? ` · ${st.speedText}` : '';
+      updateToastProgress({
+        meta: `${pctPrefix}${st.sizeText}${speedSuffix}`,
+        metaColor: '#9dd9ff',
+        progressPct: st.pct !== null ? st.pct : lastLoaded > 0 ? 50 : 0,
+        barColor,
+      });
+    };
+
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+    };
+    return { onProgress, stop };
+  };
+
+  const showBatchFailureToast = ({
+    ctx, ownerKey, okCount, failedTasks, isRetry = false, summaryMeta = '',
+  }) => {
+    const { labelsText, summaryText, detailTitle } = formatFailedItemsSummary(failedTasks);
+    const prefix = isRetry
+      ? okCount > 0
+        ? `⚠️ 重試失敗照片：成功 ${okCount} 張、仍失敗 ${failedTasks.length} 張`
+        : `⚠️ 重試失敗照片：仍失敗 ${failedTasks.length} 張`
+      : okCount > 0
+      ? `⚠️ 照片另存完成：成功 ${okCount} 張、失敗 ${failedTasks.length} 張`
+      : `⚠️ 照片另存失敗：失敗 ${failedTasks.length} 張`;
+    const msg = `${prefix}（失敗項目：${summaryText}）`;
+
+    const buildActions = () => [
+      {
+        label: `🔄 僅重試失敗項目 (${failedTasks.length})`,
+        bg: '#b45309',
+        title: `僅重試失敗項目：${labelsText}`,
+        onClick: () => runBatchPhotoDownloadTasks({ ctx, tasks: failedTasks, isRetry: true }),
+      },
+      {
+        label: `🖼️ 僅在背景開啟失敗項目 (${failedTasks.length})`,
+        bg: '#1f6f8b',
+        title: `僅在背景分頁開啟失敗項目：${labelsText}`,
+        onClick: async () => {
+          const res = await openPhotoTasksInBackgroundTabs(failedTasks);
+          if (res?.skipped) return;
+          const afterMsg =
+            res.failedOpenTasks.length === 0
+              ? `✓ 已於新背景分頁開啟 ${res.opened} 張失敗照片（${labelsText}）`
+              : `⚠️ 已於背景開啟 ${res.opened} 張、遭阻擋 ${res.failedOpenTasks.length} 張（失敗項目：${labelsText}）`;
+          showToast(afterMsg, res.failedOpenTasks.length > 0, 0, {
+            sticky: true,
+            allowClose: true,
+            ownerKey,
+            title: detailTitle,
+            meta: summaryMeta,
+            metaColor: res.failedOpenTasks.length > 0 ? '#fde68a' : '#86efac',
+            actions: buildActions(),
+          });
+        },
+      },
+    ];
+
+    showToast(msg, true, 0, {
+      sticky: true,
+      allowClose: true,
+      ownerKey,
+      title: detailTitle,
+      meta: summaryMeta,
+      metaColor: '#fde68a',
+      progressPct: 100,
+      barColor: '#f59e0b',
+      actions: buildActions(),
+    });
+  };
+
+  const runBatchPhotoDownloadTasks = async ({ ctx, tasks, isRetry = false }) => {
     if (photoDlBusy) {
       showToast('照片批次另存進行中，請稍候...', true);
       return;
     }
-    const { pageCode, candidates, postMeta, pagePhotos } = getCurrentCandidates();
-    if (!pagePhotos.length) {
-      showToast('本頁未偵測到照片原圖', true);
-      return;
-    }
-    if (typeof GM_download !== 'function') {
-      showToast('目前腳本管理器未啟用 GM_download，請改點「🖼️ 背景開原圖」', true);
-      return;
-    }
+    if (!tasks || !tasks.length) return;
 
-    const authors = candidates[0]?.authors?.length
-      ? candidates[0].authors
-      : postMeta?.authors?.length
-      ? postMeta.authors
-      : getFallbackAuthors(pageCode);
-
+    const ownerKey = getPostOwnerKey(ctx);
+    const batchStartAt = Date.now();
     photoDlBusy = true;
     updateUi();
-    let ok = 0;
-    let failed = 0;
+    const okTasks = [];
+    const failedTasks = [];
     let lastSavedName = '';
+    let totalBytesSaved = 0;
 
     try {
-      for (let i = 0; i < pagePhotos.length; i++) {
-        const ph = pagePhotos[i];
-        const ext = guessImageExt(ph.url);
-        const needIndex = pagePhotos.length > 1 || Boolean(postMeta?.isCarousel) || (ph.slideIndex || 0) > 1;
-        const suffix = needIndex ? `_p${ph.slideIndex || i + 1}` : '';
-        const filename = buildMediaFilename(authors, pageCode || 'photo', suffix, ext);
-        showToast(`⏳ 正在另存照片 (${i + 1}/${pagePhotos.length})：${filename}`, false, 15000);
+      for (let i = 0; i < tasks.length; i++) {
+        const task = tasks[i];
+        const prefix = isRetry ? '重試失敗照片' : '正在另存照片';
+        const reporter = createDownloadStatusReporter({
+          ownerKey,
+          titleText: `⏳ ${prefix} (${i + 1}/${tasks.length}) [${task.label}]：${task.filename}`,
+          initialMeta: '連線中...',
+        });
         try {
-          await downloadOnePhoto(ph.url, filename);
-          ok++;
-          lastSavedName = filename;
-        } catch {
-          failed++;
+          const res = await downloadOnePhoto(task.url, task.filename, {
+            forceBustFirst: isRetry,
+            onProgress: reporter.onProgress,
+          });
+          totalBytesSaved += Number(res?.size) || 0;
+          okTasks.push(task);
+          lastSavedName = res?.finalName || task.filename;
+        } catch (err) {
+          failedTasks.push({ ...task, error: err?.message || String(err || '下載失敗') });
+        } finally {
+          reporter.stop();
         }
-        if (i < pagePhotos.length - 1) await sleep(180);
+        if (i < tasks.length - 1) await sleep(200);
       }
-      if (failed === 0) {
-        showToast(`✓ 已完成另存全部 ${ok} 張原圖！（末檔：${lastSavedName}）`, false, 6000);
+
+      if (okTasks.length > 0) markTargetDownloaded(ctx, '照片', okTasks.length);
+      const elapsedMs = Math.max(1, Date.now() - batchStartAt);
+      const summaryMeta = [
+        totalBytesSaved > 0 ? `共 ${fmtBytes(totalBytesSaved)}` : '',
+        `耗時 ${fmtElapsed(elapsedMs)}`,
+        totalBytesSaved > 0 ? `均速 ${fmtSpeed(totalBytesSaved / (elapsedMs / 1000))}` : '',
+      ].filter(Boolean).join(' · ');
+
+      if (failedTasks.length === 0) {
+        const successMsg = isRetry
+          ? `✓ 已完成重試並另存全部 ${okTasks.length} 張失敗照片！（末檔：${lastSavedName}）`
+          : `✓ 已完成另存全部 ${okTasks.length} 張原圖！（末檔：${lastSavedName}）`;
+        showToast(successMsg, false, 0, {
+          sticky: true,
+          allowClose: true,
+          ownerKey,
+          meta: summaryMeta,
+          metaColor: '#86efac',
+          progressPct: 100,
+          barColor: '#22c55e',
+        });
       } else {
-        showToast(`⚠️ 照片另存完成：成功 ${ok} 張、失敗 ${failed} 張（可改點「🖼️ 背景開原圖」補存）`, true, 7000);
+        showBatchFailureToast({
+          ctx, ownerKey, okCount: okTasks.length, failedTasks, isRetry, summaryMeta,
+        });
       }
     } finally {
       photoDlBusy = false;
@@ -1521,48 +2506,101 @@
     }
   };
 
-  // ====== 影片與帳號記憶操作 ======
+  const handleDownloadAllPhotos = async () => {
+    if (photoDlBusy) {
+      showToast('照片批次另存進行中，請稍候...', true);
+      return;
+    }
+    const ctx = getCurrentCandidates();
+    if (!ctx.pagePhotos.length) {
+      showToast('本頁未偵測到照片原圖', true);
+      return;
+    }
+    if (typeof GM_xmlhttpRequest !== 'function' && typeof GM_download !== 'function') {
+      showToast('目前腳本管理器未啟用 GM_xmlhttpRequest / GM_download，請改點「🖼️ 背景開原圖」', true);
+      return;
+    }
+    const tasks = buildPhotoTasks(ctx);
+    await runBatchPhotoDownloadTasks({ ctx, tasks, isRetry: false });
+  };
+
+  // ====== 影片、作者主頁、帳號狀態記憶與單篇已下載操作 ======
+  const resolveContextAuthors = (ctx) => {
+    if (ctx?.authors?.length) return ctx.authors;
+    if (!ctx?.activeCode) {
+      const prof = getProfilePageUsername();
+      if (prof) return [prof];
+    }
+    return [];
+  };
+
+  const handleCopyAuthorUrl = () => {
+    const ctx = getCurrentCandidates();
+    const list = resolveContextAuthors(ctx);
+    if (!list.length) {
+      showToast('本頁尚未偵測到作者帳號名稱（可滾動貼文或點「⚠️ 查API」）', true);
+      return;
+    }
+    let chosen = list[0];
+    if (list.length > 1) {
+      const msg = list.map((u, i) => `${i + 1}. @${u}`).join('\n');
+      const ans = prompt(`偵測到 ${list.length} 位共創作者，請輸入要複製主頁的編號（1-${list.length}）：\n\n${msg}`, '1');
+      if (ans === null) return;
+      const idx = Math.max(0, Math.min(list.length - 1, (parseInt(ans, 10) || 1) - 1));
+      chosen = list[idx];
+    }
+    const url = `https://www.instagram.com/${chosen}/`;
+    copyText(url);
+    showToast(`✓ 已複製作者主頁乾淨網址 (@${chosen})：${url}`);
+  };
+
   const handleUrlCopy = () => {
-    const { pageCode, candidates, postMeta } = getCurrentCandidates();
-    const url = getCleanUrl(pageCode);
+    const ctx = getCurrentCandidates();
+    const { activeCode, activeKind, candidates, postMeta, authors, activeFeed } = ctx;
+    const url = getCleanUrl(activeCode, activeKind);
     copyText(url);
 
     const b = candidates[0];
-    const isPrivatePost = b?.isPrivate === true || postMeta?.isPrivate === true || (pageCode && pageCode.length > 28);
-    if (pageCode && !isPrivatePost && !location.pathname.startsWith('/stories/')) {
-      const authors = b?.authors?.length
-        ? [...b.authors]
-        : postMeta?.authors?.length
-        ? [...postMeta.authors]
-        : getFallbackAuthors(pageCode);
-      lastUrlCopy.code = pageCode;
-      lastUrlCopy.authors = authors;
+    const isPrivatePost = b?.isPrivate === true || postMeta?.isPrivate === true || (activeCode && activeCode.length > 28);
+    if (activeCode && !isPrivatePost && !location.pathname.startsWith('/stories/')) {
+      lastUrlCopy.code = activeCode;
+      lastUrlCopy.authors = [...authors];
       lastUrlCopy.at = Date.now();
-      updateUi();
     }
 
+    const ownerKey = getPostOwnerKey(ctx);
+    lastCopiedPostKey = ownerKey;
+    const isVideoPost = Boolean(candidates.length || activeKind === 'reel' || activeFeed?.hasVideo);
+    if (isVideoPost && getAutoMarkVideoCopy() && getTargetDownloadKeys(ctx).length) {
+      markTargetDownloaded(ctx, '影片(yt-dlp)', 1);
+      lastCopiedPostKey = '';
+      updateUi();
+      showToast(`✓ 已複製乾淨網址並自動標記已下載：${url}`);
+      return;
+    }
+
+    updateUi();
     showToast(`✓ 已複製乾淨網址（給未登入 yt-dlp）：${url}`);
   };
 
   const handleMarkYtdlpSuccess = () => {
-    const { pageCode, candidates, postMeta } = getCurrentCandidates();
+    const ctx = getCurrentCandidates();
+    const { activeCode, candidates, postMeta } = ctx;
     const b = candidates[0];
     if (
       b?.isPrivate === true ||
       postMeta?.isPrivate === true ||
       location.pathname.startsWith('/stories/') ||
-      (pageCode && pageCode.length > 28)
+      (activeCode && activeCode.length > 28)
     ) {
       showToast('此頁為私密帳號或限動，不需記錄未登入 yt-dlp 成功', true);
       return;
     }
-    const authors = b?.authors?.length
-      ? b.authors
-      : postMeta?.authors?.length
-      ? postMeta.authors
+    const authors = ctx.authors?.length
+      ? ctx.authors
       : lastUrlCopy.authors?.length
       ? lastUrlCopy.authors
-      : getFallbackAuthors(pageCode);
+      : [];
 
     if (!authors.length) {
       showToast('本頁未偵測到作者帳號名稱，無法記錄', true);
@@ -1571,55 +2609,56 @@
     const logged = [];
     let ts = 0;
     for (const u of authors.slice(0, 5)) {
-      const rec = markYtdlpOkAccount(u, pageCode);
+      const rec = markYtdlpOkAccount(u, activeCode);
       if (rec) {
         logged.push(`@${u}`);
         ts = rec.lastOkAt;
       }
     }
-    if (lastUrlCopy.code === pageCode) lastUrlCopy.code = '';
+    if (lastUrlCopy.code === activeCode) lastUrlCopy.code = '';
     updateUi();
     showToast(`✅ 已記錄 ${logged.join(', ')} yt-dlp 成功（${fmtTime(ts)}）`);
   };
 
   const handleFfmpegCopy = (preferXheAac) => {
-    const { pageCode, candidates, postMeta } = getCurrentCandidates();
+    const ctx = getCurrentCandidates();
+    const { activeCode, candidates, authors, createdAt } = ctx;
     if (!candidates.length) {
       showToast('本頁沒有影片軌道（若為純照片貼文請用下方照片按鈕）', true);
       return;
     }
-    const picked = chooseBucket(candidates, pageCode);
+    const picked = chooseBucket(candidates, activeCode);
     if (!picked) return;
 
     const chosen = picked.chosen;
     const { cmd, summary, outFile } = buildFfmpegCommand(chosen, {
       preferXheAac,
       idxSuffix: picked.suffix,
+      fallbackAuthors: authors,
+      fallbackCreatedAt: createdAt,
     });
     copyText(cmd);
 
     let learnedNote = '';
     const isFallbackAfterUrl =
-      Boolean(pageCode) &&
-      lastUrlCopy.code === pageCode &&
+      Boolean(activeCode) &&
+      lastUrlCopy.code === activeCode &&
       Date.now() - lastUrlCopy.at <= FALLBACK_WINDOW_MS &&
       chosen.isPrivate !== true &&
-      pageCode.length <= 28;
+      activeCode.length <= 28;
 
     if (isFallbackAfterUrl) {
-      const authors = chosen.authors?.length
+      const targetAuthors = chosen.authors?.length
         ? chosen.authors
-        : postMeta?.authors?.length
-        ? postMeta.authors
-        : lastUrlCopy.authors?.length
-        ? lastUrlCopy.authors
-        : getFallbackAuthors(pageCode);
+        : authors?.length
+        ? authors
+        : lastUrlCopy.authors || [];
 
-      if (authors.length) {
+      if (targetAuthors.length) {
         const recorded = [];
         let ts = 0;
-        for (const u of authors.slice(0, 5)) {
-          const rec = markWallAccount(u, pageCode);
+        for (const u of targetAuthors.slice(0, 5)) {
+          const rec = markWallAccount(u, activeCode);
           if (rec) {
             recorded.push(`@${u}`);
             ts = rec.lastWallAt;
@@ -1628,18 +2667,122 @@
         if (recorded.length) {
           learnedNote = `｜📝 已記錄 ${recorded.join(', ')} 疑似遇登入牆 (${fmtShortTime(ts)})`;
           lastUrlCopy.code = '';
-          updateUi();
         }
       } else {
         learnedNote = '｜⚠️ 未偵測到作者帳號，未能自動記錄登入牆';
       }
     }
 
+    const ownerKey = getPostOwnerKey(ctx);
+    lastCopiedPostKey = ownerKey;
+    if (getAutoMarkVideoCopy() && getTargetDownloadKeys(ctx).length) {
+      markTargetDownloaded(ctx, '影片(FFmpeg)', 1);
+      lastCopiedPostKey = '';
+    }
+    updateUi();
+
     showToast(
       `✓ 已複製 FFmpeg (Downloads\\${outFile})：${summary}${learnedNote}`,
       false,
       learnedNote ? 6500 : 4500
     );
+  };
+
+  const handleMarkCurrentDownloaded = () => {
+    const ctx = getCurrentCandidates();
+    const keys = getTargetDownloadKeys(ctx);
+    if (!keys.length) {
+      showToast('目前未鎖定任何可標記的貼文或短碼', true);
+      return;
+    }
+    const isVideo = Boolean(ctx.candidates.length || ctx.activeKind === 'reel' || ctx.activeFeed?.hasVideo);
+    const kind = isVideo ? '影片' : ctx.pagePhotos.length ? '照片' : '貼文';
+    const count = Math.max(1, ctx.candidates.length || ctx.pagePhotos.length || 1);
+    const rec = markTargetDownloaded(ctx, kind, count);
+    lastCopiedPostKey = '';
+    updateUi();
+    showToast(`✓ 已標記 [${ctx.activeCode || keys[0]}] 為已下載（${fmtTime(rec?.at)}）`);
+  };
+
+  const handleClearCurrentDownloaded = () => {
+    const ctx = getCurrentCandidates();
+    const removed = clearTargetDownloaded(ctx);
+    updateUi();
+    showToast(removed ? '✓ 已清除本篇的「已下載」標記' : '本篇目前沒有已下載標記');
+  };
+
+  const handleToggleAutoMarkVideo = () => {
+    const next = !getAutoMarkVideoCopy();
+    setAutoMarkVideoCopy(next);
+    showToast(next ? '✓ 已開啟：複製 FFmpeg／影片網址時自動標記「已下載」' : '✓ 已關閉：複製影片指令／網址時不自動標記（改由手動點按鈕）');
+  };
+
+  const handleManageDownloadedRecords = () => {
+    const map = loadDownloadedMap();
+    const entries = Object.entries(map);
+    if (!entries.length) {
+      showToast('目前沒有任何本機「已下載」貼文紀錄');
+      return;
+    }
+    const preview = entries
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
+      .slice(0, 25)
+      .map(([k, r], i) => `${i + 1}. ${r.author ? `@${r.author} ` : ''}[${r.code || k}] ${r.kind}×${r.count} (${fmtTime(r.at)})`)
+      .join('\n');
+    const tail = entries.length > 25 ? `\n...（另有 ${entries.length - 25} 筆較舊紀錄）` : '';
+    if (confirm(`本機 IG「已下載」貼文紀錄（共 ${entries.length} 筆，顯示最近 25 筆）：\n\n${preview}${tail}\n\n按「確定」清空全部已下載紀錄，按「取消」保留。`)) {
+      saveDownloadedMap({});
+      updateUi();
+      showToast('✓ 已清空所有本機「已下載」紀錄');
+    }
+  };
+
+  const handleExportDownloaded = () => {
+    const map = loadDownloadedMap();
+    const count = Object.keys(map).length;
+    if (!count) {
+      showToast('目前沒有任何已下載紀錄可匯出', true);
+      return;
+    }
+    const payload = {
+      schema: 'ig-passive-helper-downloaded-v1',
+      exportedAt: new Date().toISOString(),
+      downloaded: map,
+    };
+    copyText(JSON.stringify(payload, null, 2));
+    showToast(`✓ 已將 ${count} 筆 IG 已下載紀錄 JSON 複製到剪貼簿`);
+  };
+
+  const handleImportDownloaded = () => {
+    const raw = prompt('請貼上先前匯出的已下載紀錄 JSON（會依較新時間戳自動合併）：');
+    if (!raw || !raw.trim()) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const incoming = parsed?.downloaded && typeof parsed.downloaded === 'object' ? parsed.downloaded : parsed;
+      if (!incoming || typeof incoming !== 'object') throw new Error('格式錯誤');
+      const current = loadDownloadedMap();
+      let merged = 0;
+      for (const [k, rec] of Object.entries(incoming)) {
+        if (!k || !rec || typeof rec !== 'object') continue;
+        const inAt = Number(rec.at) || 0;
+        const prevAt = Number(current[k]?.at) || 0;
+        if (!current[k] || inAt >= prevAt) {
+          current[k] = {
+            at: inAt || Date.now(),
+            kind: String(rec.kind || 'media'),
+            count: Number(rec.count) || 1,
+            code: String(rec.code || ''),
+            author: String(rec.author || ''),
+          };
+          merged++;
+        }
+      }
+      saveDownloadedMap(current);
+      updateUi();
+      showToast(`✓ 已成功匯入／合併 ${merged} 筆已下載紀錄`);
+    } catch (e) {
+      showToast(`匯入失敗：JSON 格式不正確（${e?.message || e}）`, true);
+    }
   };
 
   // ====== 名單管理與本機 JSON 匯出／匯入合併 ======
@@ -1720,33 +2863,42 @@
   };
 
   const handleDumpToClipboard = () => {
-    const { pageCode, candidates, all, postMeta, pagePhotos } = getCurrentCandidates();
-    if (!all.length && !pagePhotos.length) {
-      showToast('本頁尚未偵測到任何影片或圖片格式（可按 F5 重整或播放後再試）', true);
+    const ctx = getCurrentCandidates();
+    const { activeCode, activeKind, candidates, all, postMeta, pagePhotos, authors, createdAt } = ctx;
+    const targetList = activeCode ? candidates : all;
+    if (!targetList.length && !pagePhotos.length) {
+      showToast('本頁尚未偵測到任何影片或圖片格式（可點播放、按 F5 重整或點「⚠️ 查API」試試）', true);
       return;
     }
 
+    const dlRec = getDownloadedRecord(ctx);
     const lines = [];
     lines.push(`=== IG 格式偵測報告 ===`);
     lines.push(`頁面網址: ${location.href}`);
-    lines.push(`乾淨網址: ${getCleanUrl(pageCode)}`);
-    lines.push(`目前短碼: ${pageCode || '(非單篇貼文/Reel頁)'}`);
+    lines.push(`乾淨網址: ${getCleanUrl(activeCode, activeKind)}`);
+    lines.push(`目前短碼: ${activeCode || '(非單篇貼文/Reel頁)'}`);
+    lines.push(`發布日期: ${createdAt ? `${fmtDateCompact(createdAt)} (${fmtTime(createdAt)})` : '(未知)'}`);
     const comp = getCompositionText(candidates, pagePhotos);
     if (comp.text) lines.push(`貼文組成: ${comp.text}`);
+    lines.push(`已下載過: ${dlRec ? `是 (${dlRec.kind}×${dlRec.count} @ ${fmtTime(dlRec.at)})` : '否'}`);
     lines.push(`偵測桶數: 本頁匹配影片 ${candidates.length} / 圖片 ${pagePhotos.length} / 快取總計 ${all.length}`);
     lines.push('');
 
     const map = loadAccountMap();
-    const targetList = pageCode && candidates.length ? candidates : all;
-    const allAuthors = targetList[0]?.authors?.length
+    const allAuthors = authors.length
+      ? authors
+      : targetList[0]?.authors?.length
       ? targetList[0].authors
       : postMeta?.authors?.length
       ? postMeta.authors
-      : getFallbackAuthors(pageCode);
+      : getFallbackAuthors(activeCode);
 
     lines.push(
       `作者帳號: ${allAuthors.length ? allAuthors.map((u) => '@' + u).join(', ') + (allAuthors.length > 1 ? `（共 ${allAuthors.length} 人共創）` : '') : '(未知)'}`
     );
+    if (allAuthors.length) {
+      lines.push(`作者主頁: ${allAuthors.map((u) => `https://www.instagram.com/${u}/`).join(' | ')}`);
+    }
     for (const u of allAuthors) {
       const r = map[u];
       if (!r) continue;
@@ -1755,7 +2907,7 @@
       );
     }
     if (targetList.length) {
-      const rec = getRecommendation(targetList, pageCode, pagePhotos);
+      const rec = getRecommendation(targetList, activeCode, pagePhotos, allAuthors);
       lines.push(`建議方式: ${rec.preferYtdlp ? '先試未登入 yt-dlp（複製網址）' : '直接用 FFmpeg'} — ${rec.reason}`);
     }
     lines.push('');
@@ -1802,6 +2954,8 @@
       const ff = buildFfmpegCommand(b, {
         preferXheAac: false,
         idxSuffix: b.slideIndex ? `_p${b.slideIndex}` : '',
+        fallbackAuthors: allAuthors,
+        fallbackCreatedAt: createdAt,
       });
       lines.push(`[FFmpeg 指令 (相容音訊)]`);
       lines.push(ff.cmd);
@@ -1813,7 +2967,7 @@
       pagePhotos.forEach((ph, i) => {
         const ext = guessImageExt(ph.url);
         const needIdx = pagePhotos.length > 1 || Boolean(postMeta?.isCarousel) || (ph.slideIndex || 0) > 1;
-        const fname = buildMediaFilename(allAuthors, pageCode || 'photo', needIdx ? `_p${ph.slideIndex || i + 1}` : '', ext);
+        const fname = buildMediaFilename(allAuthors, activeCode || 'photo', needIdx ? `_p${ph.slideIndex || i + 1}` : '', ext, createdAt);
         lines.push(`  I${i + 1}. [第${ph.slideIndex || i + 1}頁] ${ph.width || '?'}x${ph.height || '?'} → ${fname}`);
         lines.push(`      ${ph.url}`);
       });
@@ -1828,12 +2982,14 @@
     showToast(`✓ 已複製格式報告（${totalTracks} 條影音流${pagePhotos.length ? ` + ${pagePhotos.length} 張原圖` : ''}）`);
   };
 
-  // ====== 頁面懸浮下載列（可拖放＋記憶位置＋照片專屬列＋100% Trusted Types 安全）======
+  // ====== 頁面懸浮下載列（可拖放＋記憶位置＋進度條＋首頁瀑布流自動彈出＋100% Trusted Types 安全）======
   const ui = {
     root: null,
     panel: null,
     miniBtn: null,
+    feedBadge: null,
     privBadge: null,
+    dlBadge: null,
     badge: null,
     info: null,
     hint: null,
@@ -1842,14 +2998,22 @@
     currentRecordUsers: [],
     ffBtn: null,
     urlBtn: null,
+    authorUrlBtn: null,
     okBtn: null,
+    markDlBtn: null,
     xheBtn: null,
     apiBtn: null,
     photoRow: null,
     openPhotosBtn: null,
     savePhotosBtn: null,
     toast: null,
+    toastMsg: null,
+    toastMeta: null,
+    toastBarWrap: null,
+    toastBarFill: null,
+    toastActions: null,
     toastTimer: null,
+    stickyToastOwnerKey: '',
     userCollapsed: false,
     miniWasDragged: false,
   };
@@ -1960,8 +3124,42 @@
     });
   };
 
-  const showToast = (msg, isWarn = false, duration = 4500) => {
-    if (!ui.toast) {
+  const hideToast = () => {
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = null;
+    ui.stickyToastOwnerKey = '';
+    if (ui.toast) ui.toast.style.display = 'none';
+    if (ui.toastMsg) { ui.toastMsg.textContent = ''; ui.toastMsg.removeAttribute('title'); }
+    if (ui.toastMeta) { ui.toastMeta.textContent = ''; ui.toastMeta.style.display = 'none'; }
+    if (ui.toastBarWrap) ui.toastBarWrap.style.display = 'none';
+    if (ui.toastBarFill) ui.toastBarFill.style.width = '0%';
+    if (ui.toastActions) {
+      while (ui.toastActions.firstChild) ui.toastActions.removeChild(ui.toastActions.firstChild);
+      ui.toastActions.style.display = 'none';
+    }
+  };
+
+  const updateToastProgress = ({ meta = '', metaColor = '', progressPct = null, barColor = '' } = {}) => {
+    if (ui.toastMeta) {
+      if (meta) {
+        ui.toastMeta.textContent = meta;
+        ui.toastMeta.style.display = 'block';
+        if (metaColor) ui.toastMeta.style.color = metaColor;
+      } else {
+        ui.toastMeta.textContent = '';
+        ui.toastMeta.style.display = 'none';
+      }
+    }
+    if (ui.toastBarWrap && ui.toastBarFill && typeof progressPct === 'number' && Number.isFinite(progressPct)) {
+      const pct = Math.min(100, Math.max(0, Math.round(progressPct)));
+      ui.toastBarWrap.style.display = 'block';
+      ui.toastBarFill.style.width = `${pct}%`;
+      if (barColor) ui.toastBarFill.style.background = barColor;
+    }
+  };
+
+  const showToast = (msg, isWarn = false, duration = 4500, options = null) => {
+    if (!ui.toast || !ui.toastMsg || !ui.toastActions) {
       console.log('[IG FFmpeg]', msg);
       return;
     }
@@ -1970,13 +3168,67 @@
       ui.miniBtn.style.display = 'none';
       applySavedPos();
     }
-    ui.toast.textContent = msg;
-    ui.toast.style.color = isWarn ? '#ffd166' : '#7ef29d';
-    ui.toast.style.display = 'block';
     clearTimeout(ui.toastTimer);
-    ui.toastTimer = setTimeout(() => {
-      if (ui.toast) ui.toast.style.display = 'none';
-    }, duration);
+    ui.toastTimer = null;
+
+    ui.toastMsg.textContent = msg;
+    ui.toastMsg.style.color = isWarn ? '#ffd166' : '#7ef29d';
+    if (options?.title) ui.toastMsg.title = String(options.title);
+    else ui.toastMsg.removeAttribute('title');
+
+    if (ui.toastMeta) {
+      const metaText = typeof options?.meta === 'string' ? options.meta : '';
+      ui.toastMeta.textContent = metaText;
+      ui.toastMeta.style.display = metaText ? 'block' : 'none';
+      ui.toastMeta.style.color = options?.metaColor || (isWarn ? '#fde68a' : '#9dd9ff');
+    }
+
+    if (ui.toastBarWrap && ui.toastBarFill) {
+      if (typeof options?.progressPct === 'number' && Number.isFinite(options.progressPct)) {
+        const pct = Math.min(100, Math.max(0, Math.round(options.progressPct)));
+        ui.toastBarWrap.style.display = 'block';
+        ui.toastBarFill.style.width = `${pct}%`;
+        ui.toastBarFill.style.background = options?.barColor || (isWarn ? '#f59e0b' : '#0095f6');
+      } else {
+        ui.toastBarWrap.style.display = 'none';
+        ui.toastBarFill.style.width = '0%';
+      }
+    }
+
+    while (ui.toastActions.firstChild) ui.toastActions.removeChild(ui.toastActions.firstChild);
+    const actions = Array.isArray(options?.actions) ? options.actions : [];
+    const sticky = Boolean(options?.sticky || duration === 0);
+    const allowClose = options?.allowClose !== false;
+
+    if (actions.length || (sticky && allowClose)) {
+      for (const act of actions) {
+        if (!act || !act.label || typeof act.onClick !== 'function') continue;
+        const btn = makeBtn(act.label, act.bg || '#3a3a46', () => act.onClick());
+        Object.assign(btn.style, { padding: '3px 7px', fontSize: '11px' });
+        if (act.title) btn.title = act.title;
+        ui.toastActions.appendChild(btn);
+      }
+      if (allowClose) {
+        const closeBtn = makeBtn('✕', 'rgba(255,255,255,0.12)', () => hideToast());
+        Object.assign(closeBtn.style, { padding: '3px 6px', fontSize: '11px', color: '#ccc', marginLeft: 'auto' });
+        closeBtn.title = '關閉此提示';
+        ui.toastActions.appendChild(closeBtn);
+      }
+      ui.toastActions.style.display = 'flex';
+    } else {
+      ui.toastActions.style.display = 'none';
+    }
+
+    ui.toast.style.display = 'flex';
+    if (sticky) {
+      ui.stickyToastOwnerKey = String(options?.ownerKey || '');
+    } else {
+      ui.stickyToastOwnerKey = '';
+      ui.toastTimer = setTimeout(() => { hideToast(); }, duration);
+    }
+
+    const savedPos = loadSavedPos();
+    if (savedPos) clampAndApplyPos(savedPos.left, savedPos.top);
   };
 
   const setCollapsed = (collapsed, manual = false) => {
@@ -1999,6 +3251,16 @@
       fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
       userSelect: 'none',
     });
+    root.id = PANEL_ROOT_ID;
+    root.addEventListener('click', (e) => e.stopPropagation());
+    root.addEventListener('mousedown', (e) => e.stopPropagation());
+    root.addEventListener('mouseenter', () => {
+      feedFocus.panelHovered = true;
+    });
+    root.addEventListener('mouseleave', () => {
+      feedFocus.panelHovered = false;
+      if (!getPageCode() && !location.pathname.startsWith('/stories/')) scheduleUiUpdate(120);
+    });
 
     const miniBtn = makeBtn('IG ⬇', 'rgba(20, 20, 26, 0.9)', () => {
       if (ui.miniWasDragged) return;
@@ -2013,7 +3275,7 @@
       flexDirection: 'column',
       gap: '6px',
       minWidth: '305px',
-      maxWidth: '445px',
+      maxWidth: '470px',
       padding: '8px 10px',
       background: 'rgba(20, 20, 26, 0.92)',
       backdropFilter: 'blur(8px)',
@@ -2047,6 +3309,19 @@
     });
     const dragGrip = makeEl('span', { color: '#777', fontSize: '12px', letterSpacing: '-1px' }, '⋮⋮');
     const title = makeEl('span', { fontWeight: '700', letterSpacing: '0.2px' }, 'IG 下載');
+    const feedBadge = makeEl(
+      'span',
+      {
+        display: 'none',
+        padding: '2px 5px',
+        borderRadius: '4px',
+        fontSize: '11px',
+        fontWeight: '700',
+        background: 'rgba(56, 189, 248, 0.2)',
+        color: '#7dd3fc',
+      },
+      '🌊 動態'
+    );
     const privBadge = makeEl(
       'span',
       {
@@ -2059,6 +3334,25 @@
       },
       '...'
     );
+    const dlBadge = makeEl(
+      'span',
+      {
+        display: 'none',
+        padding: '2px 6px',
+        borderRadius: '4px',
+        fontSize: '11px',
+        fontWeight: '700',
+        background: 'rgba(34, 197, 94, 0.25)',
+        color: '#86efac',
+        border: '1px solid rgba(134, 239, 172, 0.45)',
+        cursor: 'pointer',
+      },
+      '✓ 已下載'
+    );
+    dlBadge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (confirm('要清除本篇的「✓ 已下載」標記嗎？')) handleClearCurrentDownloaded();
+    });
     const badge = makeEl(
       'span',
       {
@@ -2071,7 +3365,7 @@
       },
       '掃描中'
     );
-    titleWrap.append(dragGrip, title, privBadge, badge);
+    titleWrap.append(dragGrip, title, feedBadge, privBadge, dlBadge, badge);
 
     const hideBtn = makeBtn('—', 'transparent', () => setCollapsed(true, true));
     Object.assign(hideBtn.style, { padding: '1px 6px', border: 'none', color: '#aaa' });
@@ -2122,13 +3416,17 @@
     ffBtn.title = '複製 PowerShell FFmpeg 下載指令（HDR優先 / 無HDR自動SDR最高畫質）';
     const urlBtn = makeBtn('🔗 複製網址', '#3a3a46', handleUrlCopy);
     urlBtn.title = '複製乾淨的 IG 貼文/Reel 網址，貼給未登入 yt-dlp 抓高畫質';
+    const authorUrlBtn = makeBtn('👤 作者主頁', '#3a3a46', handleCopyAuthorUrl);
+    authorUrlBtn.title = '複製創作者的乾淨 IG 主頁網址（共創時可選作者）';
     const okBtn = makeBtn('✓ yt-dlpOK', '#264032', handleMarkYtdlpSuccess);
     okBtn.title = '可選：未登入 yt-dlp 下載成功後點一下，記錄此帳號（含共創）成功時間戳';
+    const markDlBtn = makeBtn('✓ 標記已下載', '#264032', handleMarkCurrentDownloaded);
+    markDlBtn.title = '手動將本篇貼文或 Reel 記錄為「已下載」（重複滑到時顯示綠色已下載徽章）';
     const xheBtn = makeBtn('🎧 xHE-AAC', '#3a3a46', () => handleFfmpegCopy(true));
     const dumpBtn = makeBtn('📋 格式', '#3a3a46', handleDumpToClipboard);
     const apiBtn = makeBtn('⚠️ 查API', '#8a4b08', handleManualApiLookup);
     apiBtn.title = '手動單次查詢 Web Media API（非純被動，僅偶爾需要時點擊；內建冷卻與自動熔斷）';
-    btnRow.append(ffBtn, urlBtn, okBtn, xheBtn, dumpBtn, apiBtn);
+    btnRow.append(ffBtn, urlBtn, authorUrlBtn, okBtn, markDlBtn, xheBtn, dumpBtn, apiBtn);
 
     const photoRow = makeEl('div', {
       display: 'none',
@@ -2140,40 +3438,55 @@
     const openPhotosBtn = makeBtn('🖼️ 背景開原圖', '#2c5478', handleOpenAllPhotos);
     openPhotosBtn.title = '在背景分頁依序開啟本篇所有照片原圖（不切換目前分頁）';
     const savePhotosBtn = makeBtn('💾 另存全部照片', '#264032', handleDownloadAllPhotos);
-    savePhotosBtn.title = '透過瀏覽器直接批次下載本篇所有原圖（5張以上自動亮燈推薦）';
+    savePhotosBtn.title = '透過瀏覽器直接批次下載本篇所有原圖（5張以上自動亮燈推薦；含進度條與失敗重試）';
     photoRow.append(openPhotosBtn, savePhotosBtn);
 
     const toast = makeEl('div', {
       display: 'none',
+      flexDirection: 'column',
+      gap: '5px',
       fontSize: '11px',
       lineHeight: '1.35',
-      paddingTop: '4px',
+      paddingTop: '5px',
       borderTop: '1px solid rgba(255,255,255,0.12)',
-      wordBreak: 'break-all',
     });
+    const toastMsg = makeEl('div', { wordBreak: 'break-word' });
+    const toastMeta = makeEl('div', {
+      display: 'none',
+      fontSize: '10.5px',
+      color: '#9dd9ff',
+      fontVariantNumeric: 'tabular-nums',
+      wordBreak: 'break-word',
+    });
+    const toastBarWrap = makeEl('div', {
+      display: 'none',
+      width: '100%',
+      height: '3px',
+      borderRadius: '2px',
+      background: 'rgba(255,255,255,0.12)',
+      overflow: 'hidden',
+    });
+    const toastBarFill = makeEl('div', {
+      height: '100%',
+      width: '0%',
+      background: '#0095f6',
+      transition: 'width 0.12s linear',
+    });
+    toastBarWrap.appendChild(toastBarFill);
+    const toastActions = makeEl('div', { display: 'none', gap: '5px', flexWrap: 'wrap', alignItems: 'center' });
+    toast.append(toastMsg, toastMeta, toastBarWrap, toastActions);
 
     panel.append(header, info, hint, btnRow, photoRow, toast);
     root.append(miniBtn, panel);
     document.body.appendChild(root);
 
-    ui.root = root;
-    ui.panel = panel;
-    ui.miniBtn = miniBtn;
-    ui.privBadge = privBadge;
-    ui.badge = badge;
-    ui.info = info;
-    ui.hint = hint;
-    ui.hintText = hintText;
-    ui.unflagBtn = unflagBtn;
-    ui.ffBtn = ffBtn;
-    ui.urlBtn = urlBtn;
-    ui.okBtn = okBtn;
-    ui.xheBtn = xheBtn;
-    ui.apiBtn = apiBtn;
-    ui.photoRow = photoRow;
-    ui.openPhotosBtn = openPhotosBtn;
-    ui.savePhotosBtn = savePhotosBtn;
-    ui.toast = toast;
+    Object.assign(ui, {
+      root, panel, miniBtn, feedBadge, privBadge, dlBadge, badge,
+      info, hint, hintText, unflagBtn,
+      ffBtn, urlBtn, authorUrlBtn, okBtn, markDlBtn, xheBtn, apiBtn,
+      photoRow, openPhotosBtn, savePhotosBtn,
+      toast, toastMsg, toastMeta, toastBarWrap, toastBarFill, toastActions,
+    });
 
     attachDrag(header, { isMini: false });
     attachDrag(miniBtn, { isMini: true });
@@ -2217,20 +3530,82 @@
     }
   };
 
+  let lastFeedActive = false;
+  let lastFeedSig = '';
+
   const updateUi = () => {
     if (!ui.root || !document.body?.contains(ui.root)) {
       mountUi();
       if (!ui.root) return;
     }
 
-    const pageCode = getPageCode();
-    const isStory = location.pathname.startsWith('/stories/');
-    const isMediaPage = Boolean(pageCode) || isStory;
-    if (!ui.userCollapsed) {
-      setCollapsed(!isMediaPage, false);
+    const ctx = getCurrentCandidates();
+    const ownerKey = getPostOwnerKey(ctx);
+    if (ui.stickyToastOwnerKey && ownerKey !== ui.stickyToastOwnerKey && !photoDlBusy) hideToast();
+
+    const {
+      pageCode, activeCode, isFeed, isStory, activeFeed,
+      candidates, postMeta, pagePhotos, authors, createdAt, isDomFallbackPhoto,
+    } = ctx;
+    const isDetailPage = Boolean(pageCode) || isStory;
+    const isFeedActive = Boolean(!isDetailPage && isFeed);
+    const isModalFeed = Boolean(isFeedActive && activeFeed?.isModal);
+
+    if (isModalFeed && !lastFeedActive) {
+      ui.userCollapsed = false;
+      setCollapsed(false, false);
+    } else if (isFeedActive && !lastFeedActive && !ui.userCollapsed) {
+      setCollapsed(false, false);
+    } else if (!isFeedActive && lastFeedActive && !isDetailPage && !ui.userCollapsed) {
+      setCollapsed(true, false);
+    } else if (!ui.userCollapsed) {
+      setCollapsed(!(isDetailPage || isFeedActive), false);
+    }
+    lastFeedActive = isFeedActive;
+    lastFeedSig = isFeedActive ? `${isModalFeed ? 'md' : 'fd'}:${activeCode}` : '';
+
+    if (ui.feedBadge) {
+      if (isFeedActive) {
+        ui.feedBadge.style.display = 'inline-block';
+        ui.feedBadge.textContent = isModalFeed ? '📌 彈窗' : '🌊 動態';
+        ui.feedBadge.title = isModalFeed
+          ? '目前鎖定燈箱彈窗中的貼文'
+          : '目前自動追蹤首頁瀑布流焦點／游標指向貼文（移入面板可暫鎖目標）';
+      } else {
+        ui.feedBadge.style.display = 'none';
+      }
     }
 
-    const { mediaId } = resolveCurrentMediaId();
+    const dlRec = getDownloadedRecord(ctx);
+    if (ui.dlBadge) {
+      if (dlRec) {
+        ui.dlBadge.style.display = 'inline-block';
+        ui.dlBadge.textContent = '✓ 已下載';
+        ui.dlBadge.title = `已於 ${fmtTime(dlRec.at)} 記錄（${dlRec.kind} ×${dlRec.count}）｜點擊可清除本篇已下載標記`;
+      } else {
+        ui.dlBadge.style.display = 'none';
+      }
+    }
+
+    const authorList = resolveContextAuthors(ctx);
+    if (ui.authorUrlBtn) {
+      ui.authorUrlBtn.style.opacity = authorList.length ? '1' : '0.45';
+      ui.authorUrlBtn.title = authorList.length
+        ? `複製作者主頁乾淨網址 (${authorList.map((u) => '@' + u).join(', ')})`
+        : '本頁尚未偵測到作者帳號名稱';
+    }
+
+    if (ui.markDlBtn) {
+      const hasDlKey = getTargetDownloadKeys(ctx).length > 0;
+      const justCopied = Boolean(lastCopiedPostKey && lastCopiedPostKey === ownerKey && !dlRec);
+      ui.markDlBtn.textContent = dlRec ? '✓ 已標記' : '✓ 標記已下載';
+      ui.markDlBtn.style.opacity = hasDlKey ? '1' : '0.4';
+      ui.markDlBtn.style.background = justCopied ? '#16a34a' : dlRec ? '#1f4d35' : '#264032';
+      ui.markDlBtn.style.border = justCopied ? '1px solid #86efac' : '1px solid rgba(255,255,255,0.18)';
+      ui.markDlBtn.style.boxShadow = justCopied ? '0 0 8px rgba(22, 163, 74, 0.55)' : 'none';
+    }
+
+    const { mediaId } = resolveCurrentMediaId(activeCode);
     if (apiState.blocked) {
       ui.apiBtn.textContent = '⛔ 已熔斷';
       ui.apiBtn.disabled = true;
@@ -2253,19 +3628,20 @@
       ui.apiBtn.textContent = '⚠️ 查API';
       ui.apiBtn.disabled = false;
       ui.apiBtn.style.background = '#8a4b08';
-      ui.apiBtn.style.opacity = pageCode ? '1' : '0.5';
+      ui.apiBtn.style.opacity = activeCode ? '1' : '0.5';
       ui.apiBtn.style.cursor = 'pointer';
     }
 
-    const { candidates, postMeta, pagePhotos } = getCurrentCandidates();
     updatePhotoRow(pagePhotos);
 
-    // ====== 純圖片貼文（無影片） ======
+    const dateTag = fmtDateCompact(createdAt);
+    const dateSeg = dateTag ? ` · ${dateTag}` : '';
+
+    // ====== 純圖片貼文／尚未載入軌道的貼文（無影片軌道） ======
     if (!candidates.length) {
       const pCount = pagePhotos.length;
-      const authors = postMeta?.authors?.length ? postMeta.authors : getFallbackAuthors(pageCode);
       const authorTag = formatAuthorsBadge(authors);
-      const isLocked = isStory || postMeta?.isPrivate === true || (pageCode && pageCode.length > 28);
+      const isLocked = isStory || postMeta?.isPrivate === true || (activeCode && activeCode.length > 28);
 
       ui.privBadge.title = authors.length ? `創作者：${authors.map((u) => '@' + u).join(', ')}` : '';
       if (isLocked) {
@@ -2284,8 +3660,14 @@
 
       ui.ffBtn.style.background = '#3a3a46';
       ui.ffBtn.style.opacity = '0.45';
-      ui.urlBtn.style.background = '#3a3a46';
-      ui.okBtn.style.opacity = '0.4';
+      const hasVideoHint = Boolean(activeFeed?.hasVideo);
+      ui.urlBtn.style.background = hasVideoHint && activeCode ? '#1e8e4e' : '#3a3a46';
+      ui.urlBtn.style.opacity = activeCode ? '1' : '0.6';
+      ui.okBtn.style.opacity = !activeCode || isLocked || !authors.length
+        ? '0.4'
+        : lastCopiedPostKey === ownerKey
+        ? '1'
+        : '0.78';
       ui.xheBtn.style.opacity = '0.4';
       ui.unflagBtn.style.display = 'none';
       ui.currentRecordUsers = [];
@@ -2295,24 +3677,39 @@
         ui.badge.textContent = `🖼️ 純圖片 (${pCount}張)`;
         ui.badge.style.background = 'rgba(22, 163, 74, 0.22)';
         ui.badge.style.color = '#86efac';
-        ui.info.textContent = `[${pageCode || 'photo'}] 偵測到 ${pCount} 張原圖（首張 ${topPh.width || '?'}x${topPh.height || '?'}）`;
+        ui.info.textContent = `[${activeCode || 'photo'}${dateSeg}] 偵測到 ${pCount} 張原圖（首張 ${topPh.width || '?'}x${topPh.height || '?'}）`;
         ui.hint.style.display = 'flex';
+        const domCarouselNote =
+          isDomFallbackPhoto && activeFeed?.slideCountHint > pCount
+            ? `｜DOM 預覽僅取得 ${pCount}/${activeFeed.slideCountHint} 張（完整輪播可按 F5 或點「⚠️ 查API」）`
+            : isDomFallbackPhoto
+            ? '（DOM 預覽圖，若畫質不足可點「⚠️ 查API」）'
+            : '';
         if (pCount >= PHOTO_RECOMMEND_THRESHOLD) {
-          ui.hintText.textContent = `💡 共 ${pCount} 張照片（達 ${PHOTO_RECOMMEND_THRESHOLD}+ 張）→ 推薦直接點「⭐ 另存全部照片」一次存檔`;
+          ui.hintText.textContent = `💡 共 ${pCount} 張照片（達 ${PHOTO_RECOMMEND_THRESHOLD}+ 張）→ 推薦直接點「⭐ 另存全部照片」一次存檔${domCarouselNote}`;
           ui.hintText.style.color = '#86efac';
           ui.hint.style.background = 'rgba(22, 163, 74, 0.18)';
         } else {
-          ui.hintText.textContent = `💡 共 ${pCount} 張照片 → 可點「🖼️ 背景開原圖」或「💾 另存全部照片」`;
+          ui.hintText.textContent = `💡 共 ${pCount} 張照片 → 可點「🖼️ 背景開原圖」或「💾 另存全部照片」${domCarouselNote}`;
           ui.hintText.style.color = '#8cd0ff';
           ui.hint.style.background = 'rgba(0, 149, 246, 0.12)';
         }
+      } else if (hasVideoHint && activeCode) {
+        ui.badge.textContent = '🎬 偵測影片中';
+        ui.badge.style.background = 'rgba(0, 149, 246, 0.22)';
+        ui.badge.style.color = '#7cc8ff';
+        ui.info.textContent = `[${activeCode}${dateSeg}] 尚未攔截到 DASH 軌道（可點播放、複製網址給 yt-dlp 或點「⚠️ 查API」）`;
+        ui.hint.style.display = 'flex';
+        ui.hintText.textContent = '💡 可先點「🔗 複製網址」給未登入 yt-dlp，或播放影片後即自動抓出 FFmpeg 軌道';
+        ui.hintText.style.color = '#8cd0ff';
+        ui.hint.style.background = 'rgba(0, 149, 246, 0.12)';
       } else {
         ui.badge.textContent = '無媒體';
         ui.badge.style.background = 'rgba(255,255,255,0.12)';
         ui.badge.style.color = '#aaa';
-        ui.info.textContent = pageCode
-          ? `[${pageCode}] 未抓到資料（點播放或按 F5 重整）`
-          : '請打開單篇貼文或 Reel 頁面';
+        ui.info.textContent = activeCode
+          ? `[${activeCode}${dateSeg}] 未抓到資料（點播放、捲動或按 F5 重整）`
+          : '請瀏覽動態瀑布流貼文，或打開單篇貼文／Reel 頁面';
         ui.hint.style.display = 'none';
       }
       return;
@@ -2320,12 +3717,12 @@
 
     // ====== 含影片貼文（單影片 / 多影片 / 影音混合） ======
     ui.ffBtn.style.opacity = '1';
+    ui.urlBtn.style.opacity = '1';
     const b = candidates[0];
     const v = b.videos[0];
     const { track: a } = pickAudio(b.audios, false);
-    const authors = b.authors || [];
     const authorTag = formatAuthorsBadge(authors);
-    const isLocked = isStory || b.isPrivate === true || (pageCode && pageCode.length > 28);
+    const isLocked = isStory || b.isPrivate === true || (activeCode && activeCode.length > 28);
 
     ui.privBadge.title = authors.length ? `創作者：${authors.map((u) => '@' + u).join(', ')}` : '';
     if (isLocked) {
@@ -2342,7 +3739,7 @@
       ui.privBadge.style.color = '#ccc';
     }
 
-    const rec = getRecommendation(candidates, pageCode, pagePhotos);
+    const rec = getRecommendation(candidates, activeCode, pagePhotos, authors);
     const compBadge = rec.comp?.short ? ` · ${rec.comp.short}` : '';
     if (b.hasHdr && v) {
       ui.badge.textContent = `★ HDR (${v.hdrKind})${compBadge}`;
@@ -2396,7 +3793,7 @@
       ui.urlBtn.style.background = '#3a3a46';
     }
 
-    const justCopiedUrl = Boolean(pageCode && lastUrlCopy.code === pageCode);
+    const justCopiedUrl = Boolean(activeCode && lastUrlCopy.code === activeCode);
     ui.okBtn.style.opacity = isLocked || !authors.length ? '0.4' : justCopiedUrl ? '1' : '0.78';
     ui.okBtn.style.border = justCopiedUrl
       ? '1px solid #7ef29d'
@@ -2408,11 +3805,11 @@
       const audioShort = a ? ` + ${Math.round(a.bandwidth / 1000)}k` : '';
       const slideTag = b.slideIndex && candidates.length > 1 ? ` 第${b.slideIndex}頁` : '';
       const compInfo = rec.comp?.text ? ` ｜ ${rec.comp.text}` : '';
-      ui.info.textContent = `[${b.code || b.id}${slideTag}] ${v.width}x${v.height} ${Math.round(v.bandwidth / 1000)}k ${codecShort}${audioShort}${compInfo}`;
+      ui.info.textContent = `[${b.code || b.id}${slideTag}${dateSeg}] ${v.width}x${v.height} ${Math.round(v.bandwidth / 1000)}k ${codecShort}${audioShort}${compInfo}`;
     } else {
       const p = b.progressive[0];
       const compInfo = rec.comp?.text ? ` ｜ ${rec.comp.text}` : '';
-      ui.info.textContent = `[${b.code || b.id}] 單檔 MP4 ${p.width || '?'}x${p.height || '?'}${compInfo}`;
+      ui.info.textContent = `[${b.code || b.id}${dateSeg}] 單檔 MP4 ${p.width || '?'}x${p.height || '?'}${compInfo}`;
     }
 
     ui.xheBtn.style.opacity = b.hasXheAac ? '1' : '0.55';
@@ -2420,10 +3817,13 @@
     ui.xheBtn.title = b.hasXheAac ? '本片含 xHE-AAC 音訊' : '本片未偵測到 xHE-AAC（點擊會退回相容 AAC）';
   };
 
-  // ====== 啟動、視窗縮放防出界、SPA 與跨分頁同步 ======
+  // ====== 啟動、瀑布流焦點追蹤、視窗縮放防出界、SPA 與跨分頁同步 ======
   let lastHref = location.href;
   const startWatch = () => {
+    scanScriptTags();
     mountUi();
+    setTimeout(() => { scanScriptTags(); updateUi(); }, 500);
+
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) updateUi();
     });
@@ -2431,15 +3831,58 @@
       const saved = loadSavedPos();
       if (saved) clampAndApplyPos(saved.left, saved.top);
     });
+    window.addEventListener('scroll', () => {
+      if (feedFocus.hoveredCard && !feedFocus.panelHovered && Math.abs(window.scrollY - feedFocus.hoveredScrollY) > 60) {
+        feedFocus.hoveredCard = null;
+      }
+      if (!getPageCode() && !location.pathname.startsWith('/stories/')) {
+        scheduleUiUpdate(150);
+      }
+    }, { passive: true });
+    document.addEventListener('mouseover', (e) => {
+      if (getPageCode() || location.pathname.startsWith('/stories/')) return;
+      const t = e.target;
+      if (!t || !(t instanceof Element)) return;
+      if (t.closest(`#${PANEL_ROOT_ID}`)) return;
+      const card = t.closest('article');
+      if (card && card !== feedFocus.hoveredCard) {
+        const meta = extractFeedArticleMeta(card, Boolean(card.closest('[role="dialog"]')));
+        if (meta) {
+          feedFocus.hoveredCard = card;
+          feedFocus.hoveredScrollY = window.scrollY;
+          scheduleUiUpdate(80);
+        }
+      }
+    }, true);
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest(`#${PANEL_ROOT_ID}`)) return;
+      scheduleUiUpdate(150);
+      setTimeout(updateUi, 480);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        scheduleUiUpdate(120);
+      }
+    }, true);
+
     setInterval(() => {
       if (!ui.root || !document.body?.contains(ui.root)) mountUi();
       if (location.href !== lastHref) {
         lastHref = location.href;
+        onSpaRouteChange();
         updateUi();
       } else {
         scanScriptTags();
+        if (!getPageCode() && !location.pathname.startsWith('/stories/')) {
+          const nowActive = detectActiveFeedPost();
+          const nowSig = nowActive ? `${nowActive.isModal ? 'md' : 'fd'}:${nowActive.code}` : '';
+          if (Boolean(nowActive) !== lastFeedActive || nowSig !== lastFeedSig) {
+            updateUi();
+          }
+        }
       }
-    }, 900);
+    }, 800);
   };
 
   if (document.readyState === 'loading') {
@@ -2450,7 +3893,11 @@
 
   GM_registerMenuCommand('⬇ 複製 FFmpeg 指令 (HDR優先 / 無HDR自動SDR)', () => handleFfmpegCopy(false));
   GM_registerMenuCommand('🔗 複製乾淨網址 (給未登入 yt-dlp 用)', handleUrlCopy);
+  GM_registerMenuCommand('👤 複製作者主頁乾淨網址', handleCopyAuthorUrl);
   GM_registerMenuCommand('✅ 標記本帳號(含共創)未登入 yt-dlp 成功', handleMarkYtdlpSuccess);
+  GM_registerMenuCommand('✓ 手動標記本篇貼文為「已下載」', handleMarkCurrentDownloaded);
+  GM_registerMenuCommand('↩️ 清除本篇「已下載」標記', handleClearCurrentDownloaded);
+  GM_registerMenuCommand('⚙️ 切換「複製影片指令/網址時自動標記已下載」', handleToggleAutoMarkVideo);
   GM_registerMenuCommand('🖼️ 背景分頁開啟本頁所有照片原圖', handleOpenAllPhotos);
   GM_registerMenuCommand('💾 瀏覽器批次另存本頁所有照片原圖', handleDownloadAllPhotos);
   GM_registerMenuCommand('🎧 複製 FFmpeg 指令 (優先 xHE-AAC)', () => handleFfmpegCopy(true));
@@ -2459,5 +3906,8 @@
   GM_registerMenuCommand('📤 匯出帳號紀錄 JSON (備份/分享)', handleExportRecords);
   GM_registerMenuCommand('📥 匯入並合併帳號紀錄 JSON', handleImportRecords);
   GM_registerMenuCommand('🧹 檢視/清空本機帳號紀錄名單', handleManageRecords);
+  GM_registerMenuCommand('📤 匯出「已下載」貼文紀錄 JSON (備份/分享)', handleExportDownloaded);
+  GM_registerMenuCommand('📥 匯入並合併「已下載」貼文紀錄 JSON', handleImportDownloaded);
+  GM_registerMenuCommand('🗂️ 檢視/清空本機「已下載」貼文紀錄名單', handleManageDownloadedRecords);
   GM_registerMenuCommand('📐 重置懸浮列位置 (回右上角)', resetPanelPos);
 })();
