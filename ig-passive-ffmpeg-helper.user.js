@@ -3,16 +3,16 @@
 // @name:zh-CN         IG 最高画质下载栏（首页瀑布流弹出・影音图全能・共创・已下载记忆）
 // @name:en            IG Passive FFmpeg Helper (Feed Auto-Popup, HDR/SDR Video, Original Photos & Local Memory)
 // @namespace          local.ig.ffmpeg
-// @version            4.0.0
+// @version            4.0.1
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/ig-passive-ffmpeg-helper
 // @supportURL         https://github.com/tsai82118/ig-passive-ffmpeg-helper/issues
 // @downloadURL        https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
 // @updateURL          https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
-// @description        純被動偵測單/多創作者、影片與圖片原圖、HDR/SDR，支援首頁瀑布流／燈箱自動彈出、拖放記憶位置、發文日期檔名、單篇已下載標記、作者主頁複製、登入牆/yt-dlp時間戳，以及進度條批次另存與失敗重試
-// @description:zh-CN  纯被动检测单/多创作者、视频与图片原图、HDR/SDR，支持首页瀑布流／灯箱自动弹出、拖放记忆位置、发文日期文件名、单篇已下载标记、作者主页复制、登录墙/yt-dlp时间戳，以及进度条批量另存与失败重试
-// @description:en     Passive-first Instagram helper for feed waterfall & modal auto-popup, HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author & clean author URL support, date-stamped filenames, progress/retry batch saving, and local memory.
+// @description        純被動偵測單/多創作者、限時動態／貼文／Reel 影音圖與 HDR/SDR，支援首頁瀑布流／燈箱自動彈出、拖放記憶位置、發文日期檔名、單篇已下載標記、作者主頁複製、登入牆/yt-dlp時間戳，以及進度條批次另存與失敗重試
+// @description:zh-CN  纯被动检测单/多创作者、快拍/帖子/Reel 音视频与图片原图、HDR/SDR，支持首页瀑布流／灯箱自动弹出、拖放记忆位置、发文日期文件名、单篇已下载标记、作者主页复制、登录墙/yt-dlp时间戳，以及进度条批量另存与失败重试
+// @description:en     Passive-first Instagram helper for feed waterfall, Stories, HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author & clean author/Story URL support, date-stamped filenames, progress/retry batch saving, and local memory.
 // @match              https://www.instagram.com/*
 // @compatible         firefox
 // @compatible         chrome
@@ -324,7 +324,8 @@
     const push = (k) => { if (k && !keys.includes(k)) keys.push(k); };
     const code = ctx.activeCode || ctx.pageCode || '';
     if (code) push(`code:${code}`);
-    if (!code && ctx.candidates?.[0]?.id) push(`id:${ctx.candidates[0].id}`);
+    if (!code && ctx.storyId) push(`id:${ctx.storyId}`);
+    if (!code && !ctx.storyId && ctx.candidates?.[0]?.id) push(`id:${ctx.candidates[0].id}`);
     return keys;
   };
 
@@ -348,7 +349,7 @@
     const keys = getTargetDownloadKeys(ctx);
     if (!keys.length) return null;
     const map = loadDownloadedMap();
-    const code = ctx.activeCode || ctx.pageCode || '';
+    const code = ctx.activeCode || ctx.pageCode || ctx.storyId || '';
     const author = (ctx.authors || []).slice(0, 3).join('+');
     const entry = {
       at: Date.now(),
@@ -525,6 +526,66 @@
   const getPageCode = () => parseIgPostUrl(location.pathname)?.code || '';
   const getPageKind = () => parseIgPostUrl(location.pathname)?.kind || 'p';
 
+  const parseIgStoryUrl = (rawUrl = location.pathname) => {
+    const s = String(rawUrl || '').trim();
+    if (!s || s === '#') return null;
+    try {
+      const u = new URL(s, location.origin);
+      if (!/(?:^|\.)instagram\.com$/i.test(u.hostname)) return null;
+      const path = u.pathname;
+      if (!path.startsWith('/stories/')) return null;
+      const hm = path.match(/^\/stories\/highlights\/(\d{6,25})(?:\/(\d{6,25}))?(?:\/|$)/i);
+      if (hm) {
+        return {
+          isStory: true,
+          isHighlight: true,
+          storyUser: '',
+          highlightId: hm[1],
+          storyId: hm[2] || '',
+        };
+      }
+      const sm = path.match(/^\/stories\/([A-Za-z0-9._]{1,30})(?:\/(\d{6,25}))?(?:\/|$)/i);
+      if (sm) {
+        const storyUser = sm[1].toLowerCase();
+        if (RESERVED_ROUTES.has(storyUser)) {
+          return { isStory: true, isHighlight: false, storyUser: '', highlightId: '', storyId: sm[2] || '' };
+        }
+        return {
+          isStory: true,
+          isHighlight: false,
+          storyUser,
+          highlightId: '',
+          storyId: sm[2] || '',
+        };
+      }
+      return { isStory: true, isHighlight: false, storyUser: '', highlightId: '', storyId: '' };
+    } catch {
+      return null;
+    }
+  };
+
+  const getPageStory = () => parseIgStoryUrl(location.pathname);
+
+  // 從 Meta CDN 的 ig_cache_key 參數（Base64）反解媒體數字 PK（僅純文字解析）
+  const extractMediaPkFromCacheKey = (rawUrl) => {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    try {
+      const u = new URL(rawUrl, location.origin);
+      const rawKey = u.searchParams.get('ig_cache_key') || '';
+      if (!rawKey) return '';
+      const head = rawKey.split('.')[0];
+      if (!head) return '';
+      let b64 = head.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      if (typeof atob !== 'function') return '';
+      const decoded = atob(b64);
+      const pk = decoded.split('_')[0];
+      return /^\d{6,25}$/.test(pk) ? pk : '';
+    } catch {
+      return '';
+    }
+  };
+
   const trackIdentity = (item) => {
     try {
       return `${new URL(item.url).pathname}|${item.width || 0}x${item.height || 0}`;
@@ -585,6 +646,7 @@
   const cache = {
     buckets: new Map(),
     postMetaByCode: new Map(),
+    postMetaById: new Map(),
     idToCode: new Map(),
     codeToId: new Map(),
     idToSlide: new Map(),
@@ -602,6 +664,7 @@
   };
 
   let currentActiveCode = '';
+  let currentActiveStoryId = '';
   const feedFocus = {
     hoveredCard: null,
     hoveredScrollY: 0,
@@ -640,6 +703,31 @@
       });
     }
     return cache.postMetaByCode.get(code);
+  };
+
+  const getPostMetaById = (mediaId) => {
+    const id = String(mediaId || '').trim();
+    if (!/^\d{6,25}$/.test(id)) return null;
+    if (!cache.postMetaById.has(id)) {
+      if (cache.postMetaById.size > 500) {
+        const activeSid = currentActiveStoryId || getPageStory()?.storyId || '';
+        for (const [k] of cache.postMetaById) {
+          if (k !== activeSid) {
+            cache.postMetaById.delete(k);
+            break;
+          }
+        }
+      }
+      cache.postMetaById.set(id, {
+        authors: [],
+        isPrivate: null,
+        isCarousel: false,
+        photos: [],
+        createdAt: 0,
+        productType: '',
+      });
+    }
+    return cache.postMetaById.get(id);
   };
 
   const pushAuthor = (arr, rawName) => {
@@ -711,8 +799,9 @@
     if (!cache.buckets.has(key)) {
       if (cache.buckets.size > 200) {
         const pageCode = getPageCode();
+        const activeSid = currentActiveStoryId || getPageStory()?.storyId || '';
         for (const [k, v] of cache.buckets) {
-          if (v.code !== pageCode && v.code !== currentActiveCode) {
+          if (v.code !== pageCode && v.code !== currentActiveCode && v.id !== activeSid) {
             cache.buckets.delete(k);
             break;
           }
@@ -818,10 +907,10 @@
     return list.filter((x) => x && typeof x === 'object' && typeof x.username === 'string');
   };
 
-  const walk = (node, source, ctxCode = '', ctxId = '', ctxSlide = 0) => {
+  const walk = (node, source, ctxCode = '', ctxId = '', ctxSlide = 0, ctxReelOwner = null) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const item of node) walk(item, source, ctxCode, ctxId, ctxSlide);
+      for (const item of node) walk(item, source, ctxCode, ctxId, ctxSlide, ctxReelOwner);
       return;
     }
 
@@ -846,8 +935,14 @@
       if (ctxSlide) cache.idToSlide.set(numericOwnId, ctxSlide);
     }
 
+    const hasImageCandidates = Boolean(
+      (Array.isArray(node.image_versions2?.candidates) && node.image_versions2.candidates.length > 0) ||
+        (Array.isArray(node.display_resources) && node.display_resources.length > 0)
+    );
+
     const isMediaNode = Boolean(
       ownCode ||
+        (numericOwnId && !ctxSlide && hasImageCandidates) ||
         node.video_versions ||
         node.video_dash_manifest ||
         node.dash_info ||
@@ -858,32 +953,38 @@
 
     if (isMediaNode) {
       const meta = curCode ? getPostMeta(curCode) : null;
+      const metaById = numericOwnId && !ctxSlide ? getPostMetaById(numericOwnId) : null;
       const key = curId || (curCode ? `code_${curCode}` : '');
       const targetBucket =
         key && !node.carousel_media && !node.edge_sidecar_to_children
           ? getBucket(key, curCode, ctxSlide)
           : null;
+      const metaTargets = [meta, metaById].filter(Boolean);
 
       const rawTs = node.taken_at ?? node.taken_at_timestamp;
       const ts = parseIgDate(rawTs);
       if (ts) {
-        if (meta && !meta.createdAt) meta.createdAt = ts;
+        for (const m of metaTargets) {
+          if (!m.createdAt) m.createdAt = ts;
+        }
         if (targetBucket && !targetBucket.createdAt) targetBucket.createdAt = ts;
       }
-      if (typeof node.product_type === 'string' && meta && !meta.productType) {
-        meta.productType = node.product_type;
+      if (typeof node.product_type === 'string') {
+        for (const m of metaTargets) {
+          if (!m.productType) m.productType = node.product_type;
+        }
       }
 
       const primaryCandidates = [node.user, node.owner].filter((o) => o && typeof o === 'object');
       for (const obj of primaryCandidates) {
         if (typeof obj.username === 'string') {
-          if (meta) pushAuthor(meta.authors, obj.username);
+          for (const m of metaTargets) pushAuthor(m.authors, obj.username);
           if (targetBucket) pushAuthor(targetBucket.authors, obj.username);
         }
         if (typeof obj.is_private === 'boolean') {
-          if (meta) {
-            if (obj.is_private === true) meta.isPrivate = true;
-            else if (meta.isPrivate === null) meta.isPrivate = false;
+          for (const m of metaTargets) {
+            if (obj.is_private === true) m.isPrivate = true;
+            else if (m.isPrivate === null) m.isPrivate = false;
           }
           if (targetBucket) {
             if (obj.is_private === true) targetBucket.isPrivate = true;
@@ -892,14 +993,35 @@
         }
       }
 
+      if (ctxReelOwner && !ctxSlide) {
+        if (ctxReelOwner.username) {
+          for (const m of metaTargets) {
+            if (!m.authors.length) pushAuthor(m.authors, ctxReelOwner.username);
+          }
+          if (targetBucket && !targetBucket.authors.length) pushAuthor(targetBucket.authors, ctxReelOwner.username);
+        }
+        if (typeof ctxReelOwner.isPrivate === 'boolean') {
+          for (const m of metaTargets) {
+            if (ctxReelOwner.isPrivate === true) m.isPrivate = true;
+            else if (m.isPrivate === null) m.isPrivate = false;
+          }
+          if (targetBucket) {
+            if (ctxReelOwner.isPrivate === true) targetBucket.isPrivate = true;
+            else if (targetBucket.isPrivate === null) targetBucket.isPrivate = false;
+          }
+        }
+      }
+
       for (const co of extractCoauthors(node)) {
-        if (meta) pushAuthor(meta.authors, co.username);
+        for (const m of metaTargets) pushAuthor(m.authors, co.username);
         if (targetBucket) pushAuthor(targetBucket.authors, co.username);
       }
 
       const capUser = node.caption?.user?.username;
       if (typeof capUser === 'string') {
-        if (meta && !meta.authors.length) pushAuthor(meta.authors, capUser);
+        for (const m of metaTargets) {
+          if (!m.authors.length) pushAuthor(m.authors, capUser);
+        }
         if (targetBucket && !targetBucket.authors.length) pushAuthor(targetBucket.authors, capUser);
       }
     }
@@ -931,7 +1053,7 @@
         }
       });
     } else if (
-      ownCode &&
+      (ownCode || numericOwnId) &&
       !ctxSlide &&
       !isItemVideo(node) &&
       node.media_type !== 2 &&
@@ -944,9 +1066,11 @@
         node.__typename === 'XDTGraphImage' ||
         (Array.isArray(node.image_versions2?.candidates) && node.image_versions2.candidates.length > 0))
     ) {
-      const meta = getPostMeta(ownCode);
       const img = extractBestImage(node);
-      if (img) addPhotoToMeta(meta, { ...img, slideIndex: 1 });
+      if (img) {
+        if (ownCode) addPhotoToMeta(getPostMeta(ownCode), { ...img, slideIndex: 1 });
+        if (numericOwnId) addPhotoToMeta(getPostMetaById(numericOwnId), { ...img, slideIndex: 1 });
+      }
     }
 
     for (const v of Object.values(node)) {
@@ -1024,7 +1148,25 @@
 
     for (const [k, val] of Object.entries(node)) {
       if (k === 'carousel_media' || k === 'edge_sidecar_to_children') continue;
-      if (val && typeof val === 'object') walk(val, source, curCode, curId, ctxSlide);
+      if (val && typeof val === 'object') {
+        let nextReelOwner = null;
+        if (k === 'items' && Array.isArray(val)) {
+          const ownerObj =
+            node.user && typeof node.user === 'object'
+              ? node.user
+              : node.owner && typeof node.owner === 'object'
+              ? node.owner
+              : null;
+          nextReelOwner =
+            ownerObj && typeof ownerObj.username === 'string'
+              ? {
+                  username: ownerObj.username,
+                  isPrivate: typeof ownerObj.is_private === 'boolean' ? ownerObj.is_private : null,
+                }
+              : ctxReelOwner;
+        }
+        walk(val, source, curCode, curId, ctxSlide, nextReelOwner);
+      }
     }
   };
 
@@ -1187,9 +1329,13 @@
     showToast(`⛔ 熔斷保護觸發（${reason}）：本次已停用 API 查詢，請先確認 IG 帳號狀態且勿重試`, true, 9000);
   };
 
-  const resolveCurrentMediaId = (targetCode = '') => {
+  const resolveCurrentMediaId = (targetCode = '', targetStoryId = '') => {
     const ctxCode = targetCode || getPageCode();
-    if (!ctxCode) return { pageCode: '', mediaId: '' };
+    if (!ctxCode) {
+      const sid = targetStoryId || getPageStory()?.storyId || '';
+      if (sid && /^\d{6,25}$/.test(sid)) return { pageCode: '', mediaId: sid };
+      return { pageCode: '', mediaId: '' };
+    }
     scanScriptTags();
     const cachedId = cache.codeToId.get(ctxCode);
     if (cachedId && /^\d{6,}$/.test(cachedId)) return { pageCode: ctxCode, mediaId: cachedId };
@@ -1208,13 +1354,18 @@
     }
 
     const ctx = getCurrentCandidates();
-    const { pageCode, mediaId } = resolveCurrentMediaId(ctx.activeCode);
-    if (!pageCode || !mediaId) {
-      showToast('請先打開單篇貼文／Reel，或聚焦動態流中的貼文後再點「⚠️ 查API」', true);
+    const { pageCode, mediaId } = resolveCurrentMediaId(ctx.activeCode, ctx.storyId);
+    if (!mediaId || (!pageCode && !ctx.isStory)) {
+      showToast('請先打開單篇貼文／Reel／限時動態，或聚焦動態流中的貼文後再點「⚠️ 查API」', true);
+      return;
+    }
+    const isLoggedIn = /^\d+$/.test(getCookie('ds_user_id'));
+    if (ctx.isStory && !isLoggedIn) {
+      showToast('限時動態需在登入狀態下才能手動查詢 API', true);
       return;
     }
     if (apiState.queriedIds.has(mediaId)) {
-      showToast(`本片 [${pageCode}] 已查過 API，直接點下載按鈕即可`);
+      showToast(`本項 [${pageCode || mediaId}] 已查過 API，直接點下載按鈕即可`);
       return;
     }
 
@@ -1229,7 +1380,6 @@
     apiState.lastAt = Date.now();
     updateUi();
 
-    const isLoggedIn = /^\d+$/.test(getCookie('ds_user_id'));
     const csrf = getCookie('csrftoken');
 
     try {
@@ -1291,8 +1441,10 @@
       }
 
       apiState.queriedIds.add(mediaId);
-      cache.idToCode.set(mediaId, pageCode);
-      cache.codeToId.set(pageCode, mediaId);
+      if (pageCode) {
+        cache.idToCode.set(mediaId, pageCode);
+        cache.codeToId.set(pageCode, mediaId);
+      }
       for (const obj of payloads) {
         walk(obj, isLoggedIn ? 'ManualWebAPI' : 'ManualPublicGQL', pageCode, mediaId, 0);
       }
@@ -1353,7 +1505,7 @@
     return found;
   };
 
-  const getCleanUrl = (code, kindHint = '') => {
+  const getCleanUrl = (code, kindHint = '', storyCtx = null) => {
     if (code) {
       let kind = kindHint;
       if (!kind) {
@@ -1368,7 +1520,30 @@
       if (kind !== 'reel' && kind !== 'tv') kind = 'p';
       return `https://www.instagram.com/${kind}/${code}/`;
     }
+    const sInfo = storyCtx?.storyInfo || getPageStory();
+    if (sInfo?.isStory) {
+      if (sInfo.isHighlight && sInfo.highlightId) {
+        return `https://www.instagram.com/stories/highlights/${sInfo.highlightId}/`;
+      }
+      const sUser = storyCtx?.storyUser || sInfo.storyUser || storyCtx?.authors?.[0] || '';
+      const sId = storyCtx?.storyId || sInfo.storyId || '';
+      if (sUser && sId) return `https://www.instagram.com/stories/${sUser}/${sId}/`;
+      if (sUser) return `https://www.instagram.com/stories/${sUser}/`;
+    }
     return `${location.origin}${location.pathname}`;
+  };
+
+  const isHiddenByAncestor = (el) => {
+    if (!el) return true;
+    if (el.closest?.('[hidden], .sf-hidden')) return true;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.hidden || cur.hasAttribute?.('hidden') || cur.classList?.contains?.('sf-hidden')) return true;
+      const st = cur.style;
+      if (st && (st.display === 'none' || st.visibility === 'hidden')) return true;
+      cur = cur.parentElement;
+    }
+    return false;
   };
 
   const isElementVisibleInViewport = (el, vw, vh, minW = 1, minH = 1) => {
@@ -1436,6 +1611,145 @@
       });
     }
     return photos;
+  };
+
+  const detectActiveStoryDom = (storyInfo) => {
+    if (!storyInfo?.isStory || !document?.querySelectorAll) return null;
+    try {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const cx = vw / 2;
+
+      const isVisibleStoryEl = (el, minW = 180, minH = 180) => {
+        if (!el || isHiddenByAncestor(el)) return null;
+        if (el.closest?.(`#${PANEL_ROOT_ID}`)) return null;
+        return isElementVisibleInViewport(el, vw, vh, minW, minH);
+      };
+
+      const scoreCenterEl = (rect) => {
+        const area = rect.width * rect.height;
+        const midX = (rect.left + rect.right) / 2;
+        const distNorm = Math.abs(midX - cx) / Math.max(vw, 1);
+        return area / (1 + distNorm * 4);
+      };
+
+      let bestVideo = null;
+      for (const v of document.querySelectorAll('video')) {
+        const rect = isVisibleStoryEl(v, 180, 180);
+        if (!rect) continue;
+        const centerScore = scoreCenterEl(rect);
+        if (!bestVideo || centerScore > bestVideo.centerScore) {
+          bestVideo = { el: v, rect, centerScore };
+        }
+      }
+
+      const imgCandidates = [];
+      for (const img of document.querySelectorAll('img')) {
+        const rect = isVisibleStoryEl(img, 180, 180);
+        if (!rect) continue;
+        if (img.closest?.('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"], a[href*="/liked_by/"]')) {
+          continue;
+        }
+        const alt = img.getAttribute?.('alt') || img.alt || '';
+        if (/大頭貼|profile picture|avatar/i.test(alt)) continue;
+        const best = pickLargestSrcFromImg(img);
+        if (!best?.url) continue;
+        try {
+          if (/(?:^|\.)static\.cdninstagram\.com$/i.test(new URL(best.url).hostname)) continue;
+        } catch {}
+        const cachePk = extractMediaPkFromCacheKey(best.url);
+        const exactIdMatch = Boolean(storyInfo.storyId && cachePk && cachePk === storyInfo.storyId);
+        imgCandidates.push({
+          el: img,
+          rect,
+          url: best.url,
+          width: best.width,
+          cachePk,
+          exactIdMatch,
+          centerScore: scoreCenterEl(rect),
+        });
+      }
+
+      imgCandidates.sort(
+        (a, b) =>
+          (b.exactIdMatch ? 1 : 0) - (a.exactIdMatch ? 1 : 0) ||
+          b.centerScore - a.centerScore
+      );
+      const bestImg = imgCandidates[0] || null;
+
+      const hasVideo = Boolean(
+        bestVideo && (!bestImg || !bestImg.exactIdMatch || bestVideo.centerScore >= bestImg.centerScore * 0.5)
+      );
+
+      const anchorEl = (hasVideo ? bestVideo?.el : bestImg?.el) || bestVideo?.el || bestImg?.el || null;
+      let container = null;
+      let cur = anchorEl?.parentElement || null;
+      let depth = 0;
+      while (cur && depth < 12) {
+        const tag = cur.tagName;
+        if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN') break;
+        if (!isHiddenByAncestor(cur) && cur.querySelector?.('time[datetime]')) {
+          container = cur;
+          break;
+        }
+        if (tag === 'SECTION') {
+          container = cur;
+          break;
+        }
+        cur = cur.parentElement;
+        depth++;
+      }
+      if (!container) {
+        container = anchorEl?.closest?.('section') || document.body;
+      }
+
+      let createdAt = 0;
+      if (container?.querySelectorAll) {
+        for (const t of container.querySelectorAll('time[datetime]')) {
+          if (isHiddenByAncestor(t)) continue;
+          const ts = parseIgDate(t.getAttribute?.('datetime') || '');
+          if (ts) {
+            createdAt = ts;
+            break;
+          }
+        }
+      }
+
+      const authors = [];
+      if (container?.querySelectorAll) {
+        for (const a of container.querySelectorAll('a[href]')) {
+          if (isHiddenByAncestor(a)) continue;
+          const rawHref = a.getAttribute?.('href') || a.href || '';
+          try {
+            const u = new URL(rawHref, location.origin);
+            if (!/(?:^|\.)instagram\.com$/i.test(u.hostname)) continue;
+            const um = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+            if (um && !RESERVED_ROUTES.has(um[1].toLowerCase())) {
+              pushAuthor(authors, um[1]);
+              break;
+            }
+          } catch {}
+        }
+      }
+
+      return {
+        hasVideo,
+        storyId: storyInfo.storyId || (!hasVideo ? bestImg?.cachePk : '') || '',
+        photo:
+          !hasVideo && bestImg
+            ? {
+                url: bestImg.url,
+                width: bestImg.width || Number(bestImg.el.naturalWidth) || Math.round(bestImg.rect.width) || 0,
+                height: Number(bestImg.el.naturalHeight) || Math.round(bestImg.rect.height) || 0,
+                slideIndex: 1,
+              }
+            : null,
+        authors,
+        createdAt,
+      };
+    } catch {
+      return null;
+    }
   };
 
   const extractFeedArticleMeta = (article, isModal = false) => {
@@ -1662,7 +1976,9 @@
     const fallbackUsers = getFallbackAuthors(pageCode);
 
     for (const b of list) {
-      const meta = b.code ? cache.postMetaByCode.get(b.code) : null;
+      const meta =
+        (b.code ? cache.postMetaByCode.get(b.code) : null) ||
+        (b.id ? cache.postMetaById.get(b.id) : null);
       if (meta) {
         meta.authors.forEach((u) => pushAuthor(b.authors, u));
         if (meta.isPrivate === true) b.isPrivate = true;
@@ -1699,17 +2015,39 @@
 
   const getCurrentCandidates = () => {
     const pageCode = getPageCode();
-    const isStory = location.pathname.startsWith('/stories/');
+    const storyInfo = !pageCode ? getPageStory() : null;
+    const isStory = Boolean(storyInfo);
     const activeFeed = !pageCode && !isStory ? detectActiveFeedPost() : null;
     const activeCode = pageCode || activeFeed?.code || '';
     const activeKind = pageCode ? getPageKind() : (activeFeed?.kind || 'p');
     const isFeed = Boolean(!pageCode && !isStory && activeFeed);
+    const storyDom = isStory ? detectActiveStoryDom(storyInfo) : null;
+    const storyId = isStory ? (storyInfo.storyId || storyDom?.storyId || '') : '';
+    const storyUser = isStory ? (storyInfo.storyUser || storyDom?.authors?.[0] || '') : '';
     currentActiveCode = activeCode;
+    currentActiveStoryId = storyId;
 
     const all = getMergedBuckets();
-    const postMeta = activeCode ? cache.postMetaByCode.get(activeCode) || null : null;
-    const matched = activeCode ? all.filter((b) => b.code === activeCode) : [];
-    const candidates = activeCode ? matched : isStory ? all : [];
+    const postMeta = activeCode
+      ? cache.postMetaByCode.get(activeCode) || null
+      : isStory && storyId
+      ? cache.postMetaById.get(storyId) || null
+      : null;
+
+    let candidates = [];
+    if (activeCode) {
+      candidates = all.filter((b) => b.code === activeCode);
+    } else if (isStory) {
+      if (storyId) {
+        candidates = all.filter(
+          (b) => b.id === storyId || (b.code && cache.codeToId.get(b.code) === storyId)
+        );
+      } else if (storyDom?.hasVideo) {
+        candidates = all.filter(
+          (b) => !b.code && (!storyUser || !b.authors.length || b.authors.includes(storyUser))
+        );
+      }
+    }
 
     let pagePhotos =
       postMeta?.photos?.length && (postMeta.isCarousel || candidates.length === 0)
@@ -1722,6 +2060,9 @@
         pagePhotos = domPhotos;
         isDomFallbackPhoto = true;
       }
+    } else if (!pagePhotos.length && isStory && !candidates.length && storyDom && !storyDom.hasVideo && storyDom.photo) {
+      pagePhotos = [storyDom.photo];
+      isDomFallbackPhoto = true;
     }
 
     const authors = [];
@@ -1729,12 +2070,15 @@
     addAuthors(candidates[0]?.authors);
     addAuthors(postMeta?.authors);
     addAuthors(activeFeed?.authors);
+    if (storyUser) pushAuthor(authors, storyUser);
+    addAuthors(storyDom?.authors);
     if (!authors.length) addAuthors(getFallbackAuthors(activeCode));
 
     const createdAt =
       candidates[0]?.createdAt ||
       postMeta?.createdAt ||
       activeFeed?.createdAt ||
+      storyDom?.createdAt ||
       0;
 
     return {
@@ -1743,6 +2087,10 @@
       activeKind,
       isFeed,
       isStory,
+      storyInfo,
+      storyId,
+      storyUser,
+      storyDom,
       activeFeed,
       candidates,
       all,
@@ -2230,7 +2578,8 @@
   };
 
   const buildPhotoTasks = (ctx) => {
-    const { activeCode, postMeta, pagePhotos, authors, createdAt } = ctx;
+    const { activeCode, storyId, postMeta, pagePhotos, authors, createdAt } = ctx;
+    const codeOrId = activeCode || storyId || 'photo';
     return (pagePhotos || []).map((ph, i) => {
       const ext = guessImageExt(ph.url);
       const slideNo = ph.slideIndex || i + 1;
@@ -2240,7 +2589,7 @@
         label: `p${slideNo}`,
         url: ph.url,
         slideIndex: slideNo,
-        filename: buildMediaFilename(authors, activeCode || 'photo', suffix, ext, createdAt),
+        filename: buildMediaFilename(authors, codeOrId, suffix, ext, createdAt),
       };
     });
   };
@@ -2556,13 +2905,13 @@
 
   const handleUrlCopy = () => {
     const ctx = getCurrentCandidates();
-    const { activeCode, activeKind, candidates, postMeta, authors, activeFeed } = ctx;
-    const url = getCleanUrl(activeCode, activeKind);
+    const { activeCode, activeKind, isStory, candidates, postMeta, authors, activeFeed } = ctx;
+    const url = getCleanUrl(activeCode, activeKind, ctx);
     copyText(url);
 
     const b = candidates[0];
     const isPrivatePost = b?.isPrivate === true || postMeta?.isPrivate === true || (activeCode && activeCode.length > 28);
-    if (activeCode && !isPrivatePost && !location.pathname.startsWith('/stories/')) {
+    if (activeCode && !isPrivatePost && !isStory) {
       lastUrlCopy.code = activeCode;
       lastUrlCopy.authors = [...authors];
       lastUrlCopy.at = Date.now();
@@ -2570,6 +2919,12 @@
 
     const ownerKey = getPostOwnerKey(ctx);
     lastCopiedPostKey = ownerKey;
+    if (isStory) {
+      updateUi();
+      showToast(`✓ 已複製限動乾淨網址：${url}`);
+      return;
+    }
+
     const isVideoPost = Boolean(candidates.length || activeKind === 'reel' || activeFeed?.hasVideo);
     if (isVideoPost && getAutoMarkVideoCopy() && getTargetDownloadKeys(ctx).length) {
       markTargetDownloaded(ctx, '影片(yt-dlp)', 1);
@@ -2692,16 +3047,16 @@
     const ctx = getCurrentCandidates();
     const keys = getTargetDownloadKeys(ctx);
     if (!keys.length) {
-      showToast('目前未鎖定任何可標記的貼文或短碼', true);
+      showToast('目前未鎖定任何可標記的貼文、限動或短碼', true);
       return;
     }
-    const isVideo = Boolean(ctx.candidates.length || ctx.activeKind === 'reel' || ctx.activeFeed?.hasVideo);
-    const kind = isVideo ? '影片' : ctx.pagePhotos.length ? '照片' : '貼文';
+    const isVideo = Boolean(ctx.candidates.length || ctx.activeKind === 'reel' || ctx.activeFeed?.hasVideo || ctx.storyDom?.hasVideo);
+    const kind = isVideo ? '影片' : ctx.pagePhotos.length ? '照片' : ctx.isStory ? '限動' : '貼文';
     const count = Math.max(1, ctx.candidates.length || ctx.pagePhotos.length || 1);
     const rec = markTargetDownloaded(ctx, kind, count);
     lastCopiedPostKey = '';
     updateUi();
-    showToast(`✓ 已標記 [${ctx.activeCode || keys[0]}] 為已下載（${fmtTime(rec?.at)}）`);
+    showToast(`✓ 已標記 [${ctx.activeCode || ctx.storyId || keys[0]}] 為已下載（${fmtTime(rec?.at)}）`);
   };
 
   const handleClearCurrentDownloaded = () => {
@@ -2864,8 +3219,8 @@
 
   const handleDumpToClipboard = () => {
     const ctx = getCurrentCandidates();
-    const { activeCode, activeKind, candidates, all, postMeta, pagePhotos, authors, createdAt } = ctx;
-    const targetList = activeCode ? candidates : all;
+    const { activeCode, activeKind, isStory, storyId, candidates, all, postMeta, pagePhotos, authors, createdAt } = ctx;
+    const targetList = activeCode || isStory ? candidates : all;
     if (!targetList.length && !pagePhotos.length) {
       showToast('本頁尚未偵測到任何影片或圖片格式（可點播放、按 F5 重整或點「⚠️ 查API」試試）', true);
       return;
@@ -2875,8 +3230,12 @@
     const lines = [];
     lines.push(`=== IG 格式偵測報告 ===`);
     lines.push(`頁面網址: ${location.href}`);
-    lines.push(`乾淨網址: ${getCleanUrl(activeCode, activeKind)}`);
-    lines.push(`目前短碼: ${activeCode || '(非單篇貼文/Reel頁)'}`);
+    lines.push(`乾淨網址: ${getCleanUrl(activeCode, activeKind, ctx)}`);
+    lines.push(
+      isStory
+        ? `限動 ID : ${storyId || '(未取得)'}`
+        : `目前短碼: ${activeCode || '(非單篇貼文/Reel頁)'}`
+    );
     lines.push(`發布日期: ${createdAt ? `${fmtDateCompact(createdAt)} (${fmtTime(createdAt)})` : '(未知)'}`);
     const comp = getCompositionText(candidates, pagePhotos);
     if (comp.text) lines.push(`貼文組成: ${comp.text}`);
@@ -2967,7 +3326,7 @@
       pagePhotos.forEach((ph, i) => {
         const ext = guessImageExt(ph.url);
         const needIdx = pagePhotos.length > 1 || Boolean(postMeta?.isCarousel) || (ph.slideIndex || 0) > 1;
-        const fname = buildMediaFilename(allAuthors, activeCode || 'photo', needIdx ? `_p${ph.slideIndex || i + 1}` : '', ext, createdAt);
+        const fname = buildMediaFilename(allAuthors, activeCode || storyId || 'photo', needIdx ? `_p${ph.slideIndex || i + 1}` : '', ext, createdAt);
         lines.push(`  I${i + 1}. [第${ph.slideIndex || i + 1}頁] ${ph.width || '?'}x${ph.height || '?'} → ${fname}`);
         lines.push(`      ${ph.url}`);
       });
@@ -3532,6 +3891,7 @@
 
   let lastFeedActive = false;
   let lastFeedSig = '';
+  let lastStoryDomSig = '';
 
   const updateUi = () => {
     if (!ui.root || !document.body?.contains(ui.root)) {
@@ -3544,12 +3904,13 @@
     if (ui.stickyToastOwnerKey && ownerKey !== ui.stickyToastOwnerKey && !photoDlBusy) hideToast();
 
     const {
-      pageCode, activeCode, isFeed, isStory, activeFeed,
+      pageCode, activeCode, isFeed, isStory, storyId, storyDom, activeFeed,
       candidates, postMeta, pagePhotos, authors, createdAt, isDomFallbackPhoto,
     } = ctx;
     const isDetailPage = Boolean(pageCode) || isStory;
     const isFeedActive = Boolean(!isDetailPage && isFeed);
     const isModalFeed = Boolean(isFeedActive && activeFeed?.isModal);
+    const hasTargetId = Boolean(activeCode || storyId);
 
     if (isModalFeed && !lastFeedActive) {
       ui.userCollapsed = false;
@@ -3563,6 +3924,7 @@
     }
     lastFeedActive = isFeedActive;
     lastFeedSig = isFeedActive ? `${isModalFeed ? 'md' : 'fd'}:${activeCode}` : '';
+    lastStoryDomSig = isStory ? `${storyId}|${storyDom?.photo?.url || ''}|${storyDom?.hasVideo ? 1 : 0}` : '';
 
     if (ui.feedBadge) {
       if (isFeedActive) {
@@ -3605,7 +3967,7 @@
       ui.markDlBtn.style.boxShadow = justCopied ? '0 0 8px rgba(22, 163, 74, 0.55)' : 'none';
     }
 
-    const { mediaId } = resolveCurrentMediaId(activeCode);
+    const { mediaId } = resolveCurrentMediaId(activeCode, storyId);
     if (apiState.blocked) {
       ui.apiBtn.textContent = '⛔ 已熔斷';
       ui.apiBtn.disabled = true;
@@ -3628,8 +3990,14 @@
       ui.apiBtn.textContent = '⚠️ 查API';
       ui.apiBtn.disabled = false;
       ui.apiBtn.style.background = '#8a4b08';
-      ui.apiBtn.style.opacity = activeCode ? '1' : '0.5';
+      ui.apiBtn.style.opacity = hasTargetId ? '1' : '0.5';
       ui.apiBtn.style.cursor = 'pointer';
+    }
+
+    if (ui.urlBtn) {
+      ui.urlBtn.title = isStory
+        ? '複製乾淨的 IG 限時動態網址'
+        : '複製乾淨的 IG 貼文/Reel 網址，貼給未登入 yt-dlp 抓高畫質';
     }
 
     updatePhotoRow(pagePhotos);
@@ -3642,6 +4010,7 @@
       const pCount = pagePhotos.length;
       const authorTag = formatAuthorsBadge(authors);
       const isLocked = isStory || postMeta?.isPrivate === true || (activeCode && activeCode.length > 28);
+      const targetLabel = activeCode || storyId || 'photo';
 
       ui.privBadge.title = authors.length ? `創作者：${authors.map((u) => '@' + u).join(', ')}` : '';
       if (isLocked) {
@@ -3660,9 +4029,9 @@
 
       ui.ffBtn.style.background = '#3a3a46';
       ui.ffBtn.style.opacity = '0.45';
-      const hasVideoHint = Boolean(activeFeed?.hasVideo);
-      ui.urlBtn.style.background = hasVideoHint && activeCode ? '#1e8e4e' : '#3a3a46';
-      ui.urlBtn.style.opacity = activeCode ? '1' : '0.6';
+      const hasVideoHint = Boolean(activeFeed?.hasVideo || storyDom?.hasVideo);
+      ui.urlBtn.style.background = hasVideoHint && activeCode && !isStory ? '#1e8e4e' : '#3a3a46';
+      ui.urlBtn.style.opacity = hasTargetId || isStory ? '1' : '0.6';
       ui.okBtn.style.opacity = !activeCode || isLocked || !authors.length
         ? '0.4'
         : lastCopiedPostKey === ownerKey
@@ -3677,10 +4046,12 @@
         ui.badge.textContent = `🖼️ 純圖片 (${pCount}張)`;
         ui.badge.style.background = 'rgba(22, 163, 74, 0.22)';
         ui.badge.style.color = '#86efac';
-        ui.info.textContent = `[${activeCode || 'photo'}${dateSeg}] 偵測到 ${pCount} 張原圖（首張 ${topPh.width || '?'}x${topPh.height || '?'}）`;
+        ui.info.textContent = `[${targetLabel}${dateSeg}] 偵測到 ${pCount} 張原圖（首張 ${topPh.width || '?'}x${topPh.height || '?'}）`;
         ui.hint.style.display = 'flex';
         const domCarouselNote =
-          isDomFallbackPhoto && activeFeed?.slideCountHint > pCount
+          isDomFallbackPhoto && isStory
+            ? '（DOM 預覽圖，若需更高原圖解析度可點「⚠️ 查API」）'
+            : isDomFallbackPhoto && activeFeed?.slideCountHint > pCount
             ? `｜DOM 預覽僅取得 ${pCount}/${activeFeed.slideCountHint} 張（完整輪播可按 F5 或點「⚠️ 查API」）`
             : isDomFallbackPhoto
             ? '（DOM 預覽圖，若畫質不足可點「⚠️ 查API」）'
@@ -3694,22 +4065,31 @@
           ui.hintText.style.color = '#8cd0ff';
           ui.hint.style.background = 'rgba(0, 149, 246, 0.12)';
         }
-      } else if (hasVideoHint && activeCode) {
+      } else if (hasVideoHint && (hasTargetId || isStory)) {
         ui.badge.textContent = '🎬 偵測影片中';
         ui.badge.style.background = 'rgba(0, 149, 246, 0.22)';
         ui.badge.style.color = '#7cc8ff';
-        ui.info.textContent = `[${activeCode}${dateSeg}] 尚未攔截到 DASH 軌道（可點播放、複製網址給 yt-dlp 或點「⚠️ 查API」）`;
+        if (isStory) {
+          ui.info.textContent = `[${targetLabel}${dateSeg}] 限動含影片，尚未攔截到 DASH 軌道（可重播限動或點「⚠️ 查API」）`;
+          ui.hintText.textContent = '💡 限時動態（必鎖登入）→ 重播或切換上一則後即可複製 FFmpeg，或點「⚠️ 查API」取得軌道';
+        } else {
+          ui.info.textContent = `[${activeCode}${dateSeg}] 尚未攔截到 DASH 軌道（可點播放、複製網址給 yt-dlp 或點「⚠️ 查API」）`;
+          ui.hintText.textContent = '💡 可先點「🔗 複製網址」給未登入 yt-dlp，或播放影片後即自動抓出 FFmpeg 軌道';
+        }
         ui.hint.style.display = 'flex';
-        ui.hintText.textContent = '💡 可先點「🔗 複製網址」給未登入 yt-dlp，或播放影片後即自動抓出 FFmpeg 軌道';
         ui.hintText.style.color = '#8cd0ff';
         ui.hint.style.background = 'rgba(0, 149, 246, 0.12)';
       } else {
         ui.badge.textContent = '無媒體';
         ui.badge.style.background = 'rgba(255,255,255,0.12)';
         ui.badge.style.color = '#aaa';
-        ui.info.textContent = activeCode
+        ui.info.textContent = isStory
+          ? storyId
+            ? `[${storyId}${dateSeg}] 未抓到限動媒體（切換上一則／下一則、按 F5 或點「⚠️ 查API」）`
+            : '限時動態頁尚未偵測到媒體（切換下一則、等待載入或按 F5 重整）'
+          : activeCode
           ? `[${activeCode}${dateSeg}] 未抓到資料（點播放、捲動或按 F5 重整）`
-          : '請瀏覽動態瀑布流貼文，或打開單篇貼文／Reel 頁面';
+          : '請瀏覽動態瀑布流貼文，或打開單篇貼文／Reel／限時動態頁面';
         ui.hint.style.display = 'none';
       }
       return;
@@ -3878,6 +4258,14 @@
           const nowActive = detectActiveFeedPost();
           const nowSig = nowActive ? `${nowActive.isModal ? 'md' : 'fd'}:${nowActive.code}` : '';
           if (Boolean(nowActive) !== lastFeedActive || nowSig !== lastFeedSig) {
+            updateUi();
+          }
+        } else if (location.pathname.startsWith('/stories/')) {
+          const sInfo = getPageStory();
+          const sDom = detectActiveStoryDom(sInfo);
+          const nowSid = sInfo?.storyId || sDom?.storyId || '';
+          const nowStorySig = `${nowSid}|${sDom?.photo?.url || ''}|${sDom?.hasVideo ? 1 : 0}`;
+          if (nowStorySig !== lastStoryDomSig) {
             updateUi();
           }
         }

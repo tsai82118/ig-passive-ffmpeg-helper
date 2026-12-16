@@ -9,8 +9,8 @@
 ## AI Co-Author & Engineering Assistant / AI 共同開發者
 
 - **Gemini (Google)**
-  - 負責 Instagram 網頁 SSR HTML / GraphQL / DASH MPD 與 Trusted Types CSP 技術分析、UserScript v1.0 至 v3.9 核心程式碼實作與迭代（含 MPD 容錯解析、10-bit VP9/AV1 HDR 與 xHE-AAC 偵測、共創者與輪播分桶修復、可拖放介面、雙時間戳本機記憶與 JSON 匯出匯入、照片批次處理、手動 API 熔斷機制），以及雙語文件、治理規範與發佈計畫撰寫。
-  - Technical analysis of Instagram SSR HTML, GraphQL, DASH MPD, and Trusted Types CSP; core UserScript design and implementation from v1.0 through v3.9 (fault-tolerant MPD parsing, 10-bit VP9/AV1 HDR & xHE-AAC detection, co-author and per-slide carousel bucketing, draggable UI, timestamped local history & JSON export/import, batch photo tools, manual API circuit breaker); bilingual documentation, governance docs, and release planning.
+  - 負責 Instagram 網頁 SSR HTML / GraphQL / DASH MPD 與 Trusted Types CSP 技術分析、UserScript v1.0 至 v4.0+ 核心程式碼實作與迭代（含 MPD 容錯解析、10-bit VP9/AV1 HDR 與 xHE-AAC 偵測、共創者與輪播分桶修復、首頁瀑布流／限時動態影音圖支援、可拖放介面、雙時間戳／單篇已下載記憶與 JSON 匯出匯入、進度條照片批次處理與失敗重試、手動 API 熔斷機制），以及雙語文件、治理規範與發佈計畫撰寫。
+  - Technical analysis of Instagram SSR HTML, GraphQL, DASH MPD, and Trusted Types CSP; core UserScript design and implementation from v1.0 through v4.0+ (fault-tolerant MPD parsing, 10-bit VP9/AV1 HDR & xHE-AAC detection, co-author and per-slide carousel bucketing, feed waterfall & Story photo/video support, draggable UI, timestamped local history & downloaded memory with JSON export/import, progress/retry batch photo saving, manual API circuit breaker); bilingual documentation, governance docs, and release planning.
 
 - **OpenCode / Meta Muse Ember 1.1**
   - 透過 OpenCode 執行本機 Git 倉庫初始化、補完 `.user.js` 頂部發佈 Metadata、落地建置專案說明與治理文件（`README.md`、`README.en.md`、`LICENSE`、`CHANGELOG.md`、`CONTRIBUTORS.md`、`CODE_OF_CONDUCT.md`、`CONTRIBUTING.md`、`SECURITY.md`、`AGENTS.md`、`.github/pull_request_template.md`、`.gitignore`）、執行編碼與隱私安全自檢及 Git 推送作業。
@@ -21,6 +21,7 @@
 > - `Co-authored-by: gemini-cli[bot] <218312386+gemini-cli[bot]@users.noreply.github.com>`
 > - `Co-authored-by: opencode-agent[bot] <219766164+opencode-agent[bot]@users.noreply.github.com>`
 > - `Co-authored-by: Meta Muse Ember 1.1 <noreply@meta.ai>`
+> - `Co-authored-by: Antigravity (Google DeepMind) <noreply@google.com>`
 
 ## Upstream Foundations & Acknowledgements / 上游專案致謝
 

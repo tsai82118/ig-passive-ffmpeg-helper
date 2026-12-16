@@ -33,11 +33,11 @@ Recommended with the open-source MIT userscript manager **[Violentmonkey](https:
 ## Features
 
 - **Zero Extra API Requests by Default (Passive)**: Passively reads already-loaded `<script type="application/json">` blobs and listens to Instagram's own `/api/graphql` (including Relay NDJSON) responses, paired with `history` SPA route hooks. Never spoofs mobile/iOS endpoints and never exports your cookies.
-- **Home Feed Waterfall & Modal Auto-Popup (Hybrid Focus Lock)**: Automatically pops up when browsing the `https://www.instagram.com/` home feed waterfall (`🌊 Feed`) or opening a post modal (`📌 Modal`)—skipping sponsored ads cleanly. Automatically tracks the viewport-center post on scroll, switches immediately when hovering another post card, locks the current target while your mouse is inside the helper panel, and collapses back to `IG ⬇` when leaving media posts.
+- **Home Feed Waterfall, Modal Auto-Popup & Story Support**: Automatically opens when browsing the `https://www.instagram.com/` feed waterfall (`🌊 Feed`), opening post modals (`📌 Modal`), or viewing **photo/video Stories and Highlights**—parses clean `/stories/<user>/<storyId>/` URLs (including `ig_cache_key` numeric `pk` fallback), indexes passive `reels_media` 1440p original photos, uses a visible-only Story DOM fallback (skipping hidden background profile pages, avatars, and side previews), and prevents stale cached videos from polluting photo Stories.
 - **Smart HDR / SDR Selection & Audio Splitting**: Detects 10-bit VP9 Profile 2 and AV1 10-bit HDR (HLG / HDR10 via codec strings and CICP properties), falling back automatically to the highest-resolution and highest-bitrate SDR track. Selects compatible AAC by default and lights up a dedicated button when `xHE-AAC (mp4a.40.42)` is present.
 - **Unauthenticated `yt-dlp`, `ffmpeg` & Clean Author URL Routing**:
   - Public accounts where the web page only delivers 720p SDR (including multi-video and mixed video+photo carousels) → highlights **`🔗 Copy URL`** in green for unauthenticated `yt-dlp`.
-  - Private accounts, Stories, pages where the browser already received 1080p / HDR, or accounts remembered as suspected login-walled → highlights **`⬇ Copy FFmpeg`** in blue.
+  - Private accounts, Stories (photo Stories can be opened/saved directly; video Stories use logged-in browser streams), pages where the browser already received 1080p / HDR, or accounts remembered as suspected login-walled → highlights **`⬇ Copy FFmpeg`** in blue.
   - Added **`👤 作者主頁` (Author Profile)** button: one-click copy of the clean creator profile URL (`https://www.instagram.com/<username>/`), with a picker prompt for co-authored posts.
 - **Account Status Memory + Per-Post "✓ Downloaded" Memory**:
   - Parses primary authors and `coauthor_producers` for collaborative posts; clicking **`🔗 Copy URL`** then **`⬇ Copy FFmpeg`** on the same public post within 15 minutes logs suspected login-wall status locally with timestamps.
@@ -57,13 +57,13 @@ Recommended with the open-source MIT userscript manager **[Violentmonkey](https:
 | Button | Description |
 | :--- | :--- |
 | **`⬇ 複製 FFmpeg`** | Copies a PowerShell lossless FFmpeg mux command (Video: HDR first → highest SDR; Audio: compatible AAC first). |
-| **`🔗 複製網址`** | Copies a clean tracking-free Instagram post/Reel URL for unauthenticated `yt-dlp`. |
+| **`🔗 複製網址`** | Copies a clean tracking-free Instagram post, Reel, or Story URL (post & Reel links can be passed to unauthenticated `yt-dlp`). |
 | **`👤 作者主頁`** | Copies a clean creator profile URL (`https://www.instagram.com/<username>/`; prompts to choose when co-authored). |
 | **`✓ yt-dlpOK`** | *Optional*: Marks the current creator(s) with a timestamp after unauthenticated `yt-dlp` succeeds. |
-| **`✓ 標記已下載`** / **`✓ 已標記`** | Marks the current post/Reel as downloaded locally (with optional auto-mark on video copy via menu command). |
+| **`✓ 標記已下載`** / **`✓ 已標記`** | Marks the current post, Reel, or Story as downloaded locally (with optional auto-mark on video copy via menu command). |
 | **`🎧 xHE-AAC`** | Same video priority (HDR → highest SDR), but prefers `xHE-AAC (mp4a.40.42)` audio (lights up purple when available). |
 | **`📋 格式`** | Copies a full diagnostic report of detected streams, original photo URLs, publish date, and local records to clipboard. |
-| **`⚠️ 查API`** | *Advanced / Manual*: Single same-origin Web Media API lookup (works on detail pages & focused feed posts) with cooldown and automatic circuit breaker. |
+| **`⚠️ 查API`** | *Advanced / Manual*: Single same-origin Web Media API lookup (supports detail pages, focused feed posts, and logged-in Stories) with cooldown and automatic circuit breaker. |
 | **`🖼️ 背景開原圖`** | Shown when photos exist; opens all full-resolution photo URLs in ordered background tabs (`1 → N`). |
 | **`💾 另存全部照片`** | Shown when photos exist; batch-downloads original photos with sticky progress bar, magic-byte validation, and failed-item retry (`⭐` highlighted at 5+ photos). |
 
@@ -77,6 +77,7 @@ Both videos and photos share a unified date-stamped filename format for easy arc
 Single creator : Instagram_example_user_20261215_SHORTCODE123.mp4
 Co-authored    : Instagram_coauthor_a+coauthor_b_20261215_SHORTCODE123.mp4
 Carousel slide : Instagram_example_user_20261215_SHORTCODE123_p1.jpg / _p2.mp4
+Story media    : Instagram_example_user_20261215_9001234567890123456.webp / .mp4
 ```
 
 - Multiple co-authors are joined with `+` (Windows-safe and visually distinct from `_` inside Instagram handles).
