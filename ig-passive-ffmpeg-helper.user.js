@@ -3,16 +3,16 @@
 // @name:zh-CN         IG 最高画质下载栏（首页瀑布流弹出・影音图全能・共创・已下载记忆）
 // @name:en            IG Passive FFmpeg Helper (Feed Auto-Popup, HDR/SDR Video, Original Photos & Local Memory)
 // @namespace          local.ig.ffmpeg
-// @version            4.0.1
+// @version            4.1.0
 // @author             tsai82118
 // @license            MIT
 // @homepageURL        https://github.com/tsai82118/ig-passive-ffmpeg-helper
 // @supportURL         https://github.com/tsai82118/ig-passive-ffmpeg-helper/issues
 // @downloadURL        https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
 // @updateURL          https://raw.githubusercontent.com/tsai82118/ig-passive-ffmpeg-helper/main/ig-passive-ffmpeg-helper.user.js
-// @description        純被動偵測單/多創作者、限時動態／貼文／Reel 影音圖與 HDR/SDR，支援首頁瀑布流／燈箱自動彈出、拖放記憶位置、發文日期檔名、單篇已下載標記、作者主頁複製、登入牆/yt-dlp時間戳，以及進度條批次另存與失敗重試
-// @description:zh-CN  纯被动检测单/多创作者、快拍/帖子/Reel 音视频与图片原图、HDR/SDR，支持首页瀑布流／灯箱自动弹出、拖放记忆位置、发文日期文件名、单篇已下载标记、作者主页复制、登录墙/yt-dlp时间戳，以及进度条批量另存与失败重试
-// @description:en     Passive-first Instagram helper for feed waterfall, Stories, HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author & clean author/Story URL support, date-stamped filenames, progress/retry batch saving, and local memory.
+// @description        純被動偵測單/多創作者、限時動態／貼文／Reel 影音圖與 HDR/SDR，支援首頁瀑布流／燈箱自動彈出、拖放記憶位置、發文日期檔名、單篇已下載標記、作者主頁複製／被標記者主頁複製、登入牆/yt-dlp時間戳，以及進度條批次另存與失敗重試
+// @description:zh-CN  纯被动检测单/多创作者、快拍/帖子/Reel 音视频与图片原图、HDR/SDR，支持首页瀑布流／灯箱自动弹出、拖放记忆位置、发文日期文件名、单篇已下载标记、作者主页复制／被标记者主页复制、登录墙/yt-dlp时间戳，以及进度条批量另存与失败重试
+// @description:en     Passive-first Instagram helper for feed waterfall, Stories, HDR/SDR videos & original photos — PowerShell FFmpeg commands, unauthenticated yt-dlp routing, co-author & clean author/Story & tagged user profile URL support, date-stamped filenames, progress/retry batch saving, and local memory.
 // @match              https://www.instagram.com/*
 // @compatible         firefox
 // @compatible         chrome
@@ -695,6 +695,8 @@
       }
       cache.postMetaByCode.set(code, {
         authors: [],
+        taggedUsers: [],
+        taggedSlides: {},
         isPrivate: code.length > 28 ? true : null,
         isCarousel: false,
         photos: [],
@@ -720,6 +722,8 @@
       }
       cache.postMetaById.set(id, {
         authors: [],
+        taggedUsers: [],
+        taggedSlides: {},
         isPrivate: null,
         isCarousel: false,
         photos: [],
@@ -733,6 +737,42 @@
   const pushAuthor = (arr, rawName) => {
     const u = normalizeUser(rawName);
     if (u && !RESERVED_ROUTES.has(u) && !arr.includes(u)) arr.push(u);
+  };
+
+  const cleanIgUsername = (rawName) => {
+    const u = normalizeUser(rawName).replace(/\.+$/, '');
+    if (!u || u.length > 30 || u.startsWith('.') || u.includes('..')) return '';
+    if (!/^[a-z0-9._]+$/.test(u) || RESERVED_ROUTES.has(u)) return '';
+    return u;
+  };
+
+  const pushTaggedUser = (target, rawName, slideIndex = 0) => {
+    if (!target) return;
+    const u = cleanIgUsername(rawName);
+    if (!u) return;
+    if (!Array.isArray(target.taggedUsers)) target.taggedUsers = [];
+    if (!target.taggedUsers.includes(u)) target.taggedUsers.push(u);
+    if (slideIndex > 0) {
+      if (!target.taggedSlides || typeof target.taggedSlides !== 'object') target.taggedSlides = {};
+      if (!Array.isArray(target.taggedSlides[u])) target.taggedSlides[u] = [];
+      if (!target.taggedSlides[u].includes(slideIndex)) {
+        target.taggedSlides[u].push(slideIndex);
+        target.taggedSlides[u].sort((a, b) => a - b);
+      }
+    }
+  };
+
+  const mergeTaggedFrom = (target, src) => {
+    if (!target || !src) return;
+    const slidesMap = src.taggedSlides && typeof src.taggedSlides === 'object' ? src.taggedSlides : {};
+    for (const u of src.taggedUsers || []) {
+      const slides = Array.isArray(slidesMap[u]) ? slidesMap[u] : [];
+      if (slides.length) {
+        for (const s of slides) pushTaggedUser(target, u, s);
+      } else {
+        pushTaggedUser(target, u, 0);
+      }
+    }
   };
 
   const addPhotoToMeta = (meta, photo) => {
@@ -812,6 +852,8 @@
         code,
         slideIndex: slideIndex || 0,
         authors: [],
+        taggedUsers: [],
+        taggedSlides: {},
         isPrivate: code && code.length > 28 ? true : null,
         createdAt: 0,
         videos: [],
@@ -907,6 +949,81 @@
     return list.filter((x) => x && typeof x === 'object' && typeof x.username === 'string');
   };
 
+  const extractTaggedFromAltText = (alt) => {
+    if (typeof alt !== 'string' || !alt) return [];
+    const m = alt.match(/tagging\s+(@[A-Za-z0-9._]+(?:\s*(?:,\s*and\b|,|and\b|&|、|和)\s*@[A-Za-z0-9._]+)*)/i);
+    if (!m) return [];
+    const out = [];
+    for (const hm of m[1].matchAll(/@([A-Za-z0-9._]{1,30})/g)) {
+      const u = cleanIgUsername(hm[1]);
+      if (u && !out.includes(u)) out.push(u);
+    }
+    return out;
+  };
+
+  const extractTaggedUsers = (node) => {
+    if (!node || typeof node !== 'object') return [];
+    const out = [];
+    const add = (raw) => {
+      const u = cleanIgUsername(raw);
+      if (u && !out.includes(u)) out.push(u);
+    };
+
+    const collectUsertagList = (rawList) => {
+      if (!Array.isArray(rawList)) return;
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object') continue;
+        add(item.user?.username ?? item.node?.user?.username ?? item.username);
+      }
+    };
+
+    // 1. 貼文 / 輪播 / Reel 正式人物標籤
+    if (node.usertags) {
+      if (Array.isArray(node.usertags)) collectUsertagList(node.usertags);
+      else {
+        collectUsertagList(node.usertags.in);
+        collectUsertagList(node.usertags.nodes);
+      }
+    }
+    if (Array.isArray(node.edge_media_to_tagged_user?.edges)) {
+      collectUsertagList(node.edge_media_to_tagged_user.edges);
+    }
+    if (Array.isArray(node.fb_user_tags?.in)) {
+      collectUsertagList(node.fb_user_tags.in);
+    }
+
+    // 2. 限時動態（Stories）@提及貼紙（嚴格不讀貼文 caption）
+    if (Array.isArray(node.story_bloks_stickers)) {
+      for (const s of node.story_bloks_stickers) {
+        const mention = s?.bloks_sticker?.sticker_data?.ig_mention || s?.sticker_data?.ig_mention;
+        if (mention) add(mention.username ?? mention.user?.username);
+      }
+    }
+    if (Array.isArray(node.reel_mentions)) {
+      for (const m of node.reel_mentions) {
+        add(m?.user?.username ?? m?.username);
+      }
+    }
+    if (Array.isArray(node.story_mentions)) {
+      for (const m of node.story_mentions) {
+        add(m?.user?.username ?? m?.username);
+      }
+    }
+    if (Array.isArray(node.tappable_elements)) {
+      for (const el of node.tappable_elements) {
+        if (el?.ig_mention) add(el.ig_mention.username ?? el.ig_mention.user?.username);
+        if (el?.reel_mention) add(el.reel_mention.user?.username ?? el.reel_mention.username);
+      }
+    }
+
+    // 3. IG 系統無障礙文字（僅解析 "tagging @..."，不讀用戶內文 caption）
+    if (typeof node.accessibility_caption === 'string') {
+      for (const u of extractTaggedFromAltText(node.accessibility_caption)) add(u);
+    }
+
+    return out;
+  };
+
   const walk = (node, source, ctxCode = '', ctxId = '', ctxSlide = 0, ctxReelOwner = null) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
@@ -948,7 +1065,11 @@
         node.dash_info ||
         node.carousel_media ||
         node.edge_sidecar_to_children ||
-        node.coauthor_producers
+        node.coauthor_producers ||
+        node.usertags ||
+        node.edge_media_to_tagged_user ||
+        node.story_bloks_stickers ||
+        node.reel_mentions
     );
 
     if (isMediaNode) {
@@ -1017,6 +1138,11 @@
         if (targetBucket) pushAuthor(targetBucket.authors, co.username);
       }
 
+      for (const tu of extractTaggedUsers(node)) {
+        for (const m of metaTargets) pushTaggedUser(m, tu, ctxSlide);
+        if (targetBucket) pushTaggedUser(targetBucket, tu, ctxSlide);
+      }
+
       const capUser = node.caption?.user?.username;
       if (typeof capUser === 'string') {
         for (const m of metaTargets) {
@@ -1044,6 +1170,9 @@
         if (slideNumId) {
           cache.idToCode.set(slideNumId, curCode);
           cache.idToSlide.set(slideNumId, slideIndex);
+        }
+        for (const tu of extractTaggedUsers(slide)) {
+          pushTaggedUser(meta, tu, slideIndex);
         }
         if (isItemVideo(slide)) {
           walk(slide, source, curCode, slideNumId || `slide_${curCode}_${slideIndex}`, slideIndex);
@@ -1147,7 +1276,17 @@
     }
 
     for (const [k, val] of Object.entries(node)) {
-      if (k === 'carousel_media' || k === 'edge_sidecar_to_children') continue;
+      if (
+        k === 'carousel_media' ||
+        k === 'edge_sidecar_to_children' ||
+        k === 'usertags' ||
+        k === 'fb_user_tags' ||
+        k === 'edge_media_to_tagged_user' ||
+        k === 'story_bloks_stickers' ||
+        k === 'reel_mentions' ||
+        k === 'story_mentions' ||
+        k === 'facepile_top_likers'
+      ) continue;
       if (val && typeof val === 'object') {
         let nextReelOwner = null;
         if (k === 'items' && Array.isArray(val)) {
@@ -1182,7 +1321,11 @@
           txt.includes('"video_url"') ||
           txt.includes('carousel_media') ||
           txt.includes('image_versions2') ||
-          txt.includes('display_resources'))
+          txt.includes('display_resources') ||
+          txt.includes('usertags') ||
+          txt.includes('edge_media_to_tagged_user') ||
+          txt.includes('story_bloks_stickers') ||
+          txt.includes('reel_mentions'))
     );
 
   const parseJsonPayloads = (raw) => {
@@ -1787,6 +1930,7 @@
       }
 
       if (timeLink && typeof a.compareDocumentPosition === 'function') {
+        if (a.classList?.contains('_aa1q') || a.closest?.('._aa1z')) continue;
         const isBeforeTime = Boolean(a.compareDocumentPosition(timeLink) & Node.DOCUMENT_POSITION_FOLLOWING);
         if (!isBeforeTime) continue;
         try {
@@ -1916,6 +2060,44 @@
     }
   };
 
+  const extractDomTaggedUsers = (container, activeCode = '') => {
+    if (!container?.querySelectorAll) return [];
+    const out = [];
+    const add = (raw) => {
+      const u = cleanIgUsername(raw);
+      if (u && !out.includes(u)) out.push(u);
+    };
+    const isOutsideCurrentPost = (el) => {
+      if (!el || el.closest(`#${PANEL_ROOT_ID}`)) return true;
+      const postLink = el.closest('a[href]');
+      if (postLink) {
+        const parsed = parseIgPostUrl(postLink.getAttribute('href') || postLink.href || '');
+        if (parsed && (!activeCode || parsed.code !== activeCode)) return true;
+      }
+      return false;
+    };
+
+    // 1) 照片標籤覆蓋層連結（即使尚未點擊標籤按鈕，IG 也已渲染在 DOM 中）
+    for (const a of container.querySelectorAll('a._aa1q[href], ._aa1z a[href]')) {
+      if (isOutsideCurrentPost(a)) continue;
+      const rawHref = a.getAttribute('href') || a.href || '';
+      try {
+        const u = new URL(rawHref, location.origin);
+        if (!/(?:^|\.)instagram\.com$/i.test(u.hostname)) continue;
+        const m = u.pathname.match(/^\/([A-Za-z0-9._]{1,30})\/?$/);
+        if (m) add(m[1]);
+      } catch {}
+    }
+
+    // 2) 主貼文圖片的系統 alt 屬性（排除「更多貼文」網格卡片與按讚頭像）
+    for (const img of container.querySelectorAll('img[alt]')) {
+      if (isOutsideCurrentPost(img) || img.closest('a[href*="/liked_by/"]')) continue;
+      for (const u of extractTaggedFromAltText(img.getAttribute('alt') || '')) add(u);
+    }
+
+    return out;
+  };
+
   const getMergedBuckets = () => {
     scanScriptTags();
     const grouped = new Map();
@@ -1926,6 +2108,7 @@
       else if (target.isPrivate === null && src.isPrivate === false) target.isPrivate = false;
       if (!target.createdAt && src.createdAt) target.createdAt = src.createdAt;
       (src.authors || []).forEach((u) => pushAuthor(target.authors, u));
+      mergeTaggedFrom(target, src);
       src.videos.forEach((v) => addTrack(target.videos, { ...v }));
       src.audios.forEach((a) => addTrack(target.audios, { ...a }));
       src.progressive.forEach((p) => addTrack(target.progressive, { ...p }));
@@ -1943,6 +2126,8 @@
             code,
             slideIndex: slideIdx,
             authors: [],
+            taggedUsers: [],
+            taggedSlides: {},
             isPrivate: code.length > 28 ? true : null,
             createdAt: 0,
             videos: [],
@@ -1957,6 +2142,8 @@
           code: '',
           slideIndex: slideIdx,
           authors: [],
+          taggedUsers: [],
+          taggedSlides: {},
           isPrivate: raw.isPrivate ?? null,
           createdAt: 0,
           videos: [],
@@ -1981,6 +2168,7 @@
         (b.id ? cache.postMetaById.get(b.id) : null);
       if (meta) {
         meta.authors.forEach((u) => pushAuthor(b.authors, u));
+        mergeTaggedFrom(b, meta);
         if (meta.isPrivate === true) b.isPrivate = true;
         else if (b.isPrivate === null && meta.isPrivate === false) b.isPrivate = false;
         if (!b.createdAt && meta.createdAt) b.createdAt = meta.createdAt;
@@ -2074,6 +2262,28 @@
     addAuthors(storyDom?.authors);
     if (!authors.length) addAuthors(getFallbackAuthors(activeCode));
 
+    const taggedHolder = { taggedUsers: [], taggedSlides: {} };
+    mergeTaggedFrom(taggedHolder, postMeta);
+    for (const b of candidates) mergeTaggedFrom(taggedHolder, b);
+    if (activeCode) {
+      const domScope = isFeed && activeFeed?.card
+        ? activeFeed.card
+        : pageCode
+        ? document.querySelector('main') || document.body
+        : null;
+      if (domScope) {
+        for (const u of extractDomTaggedUsers(domScope, activeCode)) {
+          pushTaggedUser(taggedHolder, u, 0);
+        }
+      }
+    }
+    const authorSet = new Set(authors.map(cleanIgUsername).filter(Boolean));
+    const taggedUsers = taggedHolder.taggedUsers.filter((u) => !authorSet.has(u));
+    const taggedSlides = {};
+    for (const u of taggedUsers) {
+      if (taggedHolder.taggedSlides[u]?.length) taggedSlides[u] = taggedHolder.taggedSlides[u];
+    }
+
     const createdAt =
       candidates[0]?.createdAt ||
       postMeta?.createdAt ||
@@ -2097,6 +2307,8 @@
       postMeta,
       pagePhotos,
       authors,
+      taggedUsers,
+      taggedSlides,
       createdAt,
       isDomFallbackPhoto,
     };
@@ -2903,6 +3115,45 @@
     showToast(`✓ 已複製作者主頁乾淨網址 (@${chosen})：${url}`);
   };
 
+  const resolveContextTaggedUsers = (ctx) => {
+    if (!ctx?.taggedUsers?.length) return [];
+    const authorSet = new Set(resolveContextAuthors(ctx).map(cleanIgUsername).filter(Boolean));
+    return ctx.taggedUsers.filter((u) => {
+      const clean = cleanIgUsername(u);
+      return Boolean(clean && !authorSet.has(clean));
+    });
+  };
+
+  const handleCopyTaggedUrl = () => {
+    const ctx = getCurrentCandidates();
+    const list = resolveContextTaggedUsers(ctx);
+    if (!list.length) {
+      showToast('本篇未偵測到被標記者（已自動排除作者／共創者；若為輪播可切頁或點「⚠️ 查API」）', true);
+      return;
+    }
+    let chosen = list[0];
+    if (list.length > 1) {
+      const slidesMap = ctx.taggedSlides || {};
+      const msg = list
+        .map((u, i) => {
+          const slides = slidesMap[u];
+          const slideNote = slides?.length ? ` (${slides.map((n) => `p${n}`).join(', ')})` : '';
+          return `${i + 1}. @${u}${slideNote}`;
+        })
+        .join('\n');
+      const ans = prompt(
+        `偵測到 ${list.length} 位被標記者，請輸入要複製乾淨主頁的編號（1-${list.length}）：\n\n${msg}`,
+        '1'
+      );
+      if (ans === null) return;
+      const idx = Math.max(0, Math.min(list.length - 1, (parseInt(ans, 10) || 1) - 1));
+      chosen = list[idx];
+    }
+    const url = `https://www.instagram.com/${chosen}/`;
+    copyText(url);
+    showToast(`✓ 已複製被標記者乾淨主頁 (@${chosen})：${url}`);
+  };
+
   const handleUrlCopy = () => {
     const ctx = getCurrentCandidates();
     const { activeCode, activeKind, isStory, candidates, postMeta, authors, activeFeed } = ctx;
@@ -3258,6 +3509,11 @@
     if (allAuthors.length) {
       lines.push(`作者主頁: ${allAuthors.map((u) => `https://www.instagram.com/${u}/`).join(' | ')}`);
     }
+    const allTagged = resolveContextTaggedUsers(ctx);
+    if (allTagged.length) {
+      lines.push(`被標記者: ${allTagged.map((u) => '@' + u).join(', ')}（共 ${allTagged.length} 人）`);
+      lines.push(`被標記者主頁: ${allTagged.map((u) => `https://www.instagram.com/${u}/`).join(' | ')}`);
+    }
     for (const u of allAuthors) {
       const r = map[u];
       if (!r) continue;
@@ -3358,6 +3614,7 @@
     ffBtn: null,
     urlBtn: null,
     authorUrlBtn: null,
+    taggedUrlBtn: null,
     okBtn: null,
     markDlBtn: null,
     xheBtn: null,
@@ -3777,6 +4034,9 @@
     urlBtn.title = '複製乾淨的 IG 貼文/Reel 網址，貼給未登入 yt-dlp 抓高畫質';
     const authorUrlBtn = makeBtn('👤 作者主頁', '#3a3a46', handleCopyAuthorUrl);
     authorUrlBtn.title = '複製創作者的乾淨 IG 主頁網址（共創時可選作者）';
+    const taggedUrlBtn = makeBtn('🏷️ 被標記者', '#3a3a46', handleCopyTaggedUrl);
+    taggedUrlBtn.style.display = 'none';
+    taggedUrlBtn.title = '點擊複製被標記者乾淨主頁網址（多人時可選擇）';
     const okBtn = makeBtn('✓ yt-dlpOK', '#264032', handleMarkYtdlpSuccess);
     okBtn.title = '可選：未登入 yt-dlp 下載成功後點一下，記錄此帳號（含共創）成功時間戳';
     const markDlBtn = makeBtn('✓ 標記已下載', '#264032', handleMarkCurrentDownloaded);
@@ -3785,7 +4045,7 @@
     const dumpBtn = makeBtn('📋 格式', '#3a3a46', handleDumpToClipboard);
     const apiBtn = makeBtn('⚠️ 查API', '#8a4b08', handleManualApiLookup);
     apiBtn.title = '手動單次查詢 Web Media API（非純被動，僅偶爾需要時點擊；內建冷卻與自動熔斷）';
-    btnRow.append(ffBtn, urlBtn, authorUrlBtn, okBtn, markDlBtn, xheBtn, dumpBtn, apiBtn);
+    btnRow.append(ffBtn, urlBtn, authorUrlBtn, taggedUrlBtn, okBtn, markDlBtn, xheBtn, dumpBtn, apiBtn);
 
     const photoRow = makeEl('div', {
       display: 'none',
@@ -3842,7 +4102,7 @@
     Object.assign(ui, {
       root, panel, miniBtn, feedBadge, privBadge, dlBadge, badge,
       info, hint, hintText, unflagBtn,
-      ffBtn, urlBtn, authorUrlBtn, okBtn, markDlBtn, xheBtn, apiBtn,
+      ffBtn, urlBtn, authorUrlBtn, taggedUrlBtn, okBtn, markDlBtn, xheBtn, apiBtn,
       photoRow, openPhotosBtn, savePhotosBtn,
       toast, toastMsg, toastMeta, toastBarWrap, toastBarFill, toastActions,
     });
@@ -3955,6 +4215,21 @@
       ui.authorUrlBtn.title = authorList.length
         ? `複製作者主頁乾淨網址 (${authorList.map((u) => '@' + u).join(', ')})`
         : '本頁尚未偵測到作者帳號名稱';
+    }
+
+    const taggedList = resolveContextTaggedUsers(ctx);
+    if (ui.taggedUrlBtn) {
+      if (taggedList.length) {
+        ui.taggedUrlBtn.style.display = '';
+        ui.taggedUrlBtn.textContent =
+          taggedList.length > 1 ? `🏷️ 被標記者 (${taggedList.length})` : '🏷️ 被標記者';
+        ui.taggedUrlBtn.title =
+          taggedList.length > 1
+            ? `點擊複製被標記者乾淨主頁網址（共 ${taggedList.length} 人，點擊可選擇：${taggedList.map((u) => '@' + u).join(', ')}）`
+            : `點擊複製被標記者乾淨主頁網址 (@${taggedList[0]})`;
+      } else {
+        ui.taggedUrlBtn.style.display = 'none';
+      }
     }
 
     if (ui.markDlBtn) {
@@ -4282,6 +4557,7 @@
   GM_registerMenuCommand('⬇ 複製 FFmpeg 指令 (HDR優先 / 無HDR自動SDR)', () => handleFfmpegCopy(false));
   GM_registerMenuCommand('🔗 複製乾淨網址 (給未登入 yt-dlp 用)', handleUrlCopy);
   GM_registerMenuCommand('👤 複製作者主頁乾淨網址', handleCopyAuthorUrl);
+  GM_registerMenuCommand('🏷️ 複製被標記者乾淨主頁網址', handleCopyTaggedUrl);
   GM_registerMenuCommand('✅ 標記本帳號(含共創)未登入 yt-dlp 成功', handleMarkYtdlpSuccess);
   GM_registerMenuCommand('✓ 手動標記本篇貼文為「已下載」', handleMarkCurrentDownloaded);
   GM_registerMenuCommand('↩️ 清除本篇「已下載」標記', handleClearCurrentDownloaded);

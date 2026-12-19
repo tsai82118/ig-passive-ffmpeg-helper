@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.1.0] - 2026-12-19
+
+### Added
+- 純被動偵測貼文／輪播（逐頁記錄頁碼）／影片／Reel 正式人物標籤（`usertags`、`edge_media_to_tagged_user`、`fb_user_tags`）及限時動態 `@提及貼紙`（`story_bloks_stickers`、`reel_mentions`、`story_mentions`、`tappable_elements`），並提供系統 `accessibility_caption` 與限定範圍之 DOM 備援。
+- 在懸浮列「👤 作者主頁」按鈕右側新增「🏷️ 被標記者」按鈕：自動排除作者／共創者、無被標記者時自動隱藏、單人點擊直接複製乾淨主頁網址、多人時顯示人數並彈出編號選單（輪播附頁碼）。
+- 新增油猴選單指令「🏷️ 複製被標記者乾淨主頁網址」，並於「📋 格式」偵測報告補上 `被標記者` 與 `被標記者主頁` 欄位。
+
+### Fixed
+- 修正燈箱彈窗（`[role="dialog"]`）內 `extractFeedArticleMeta` 可能誤將照片標籤連結（`a._aa1q` / `._aa1z`）視為貼文作者的問題。
+- 強化 `walk()` 遞迴隔離，跳過 `usertags`、限動提及與 `facepile_top_likers` 等子樹，並確保不混入貼文 `caption`、留言區或下方「更多貼文」網格。
+- 修正解析系統 `alt` 文字（`tagging @...`）時可能誤含尾端句點或漏抓牛津逗號（`, and`）多人的邊界情況。
+
 ## [4.0.1] - 2026-12-16
 ### Fixed
 - **限時動態（Stories）乾淨網址與數字 ID 解析**：新增 `parseIgStoryUrl` 與 `extractMediaPkFromCacheKey`（由 Meta CDN 圖片 `ig_cache_key` 的 Base64 編碼反解純數字 `pk`），支援 `/stories/<user>/<storyId>/` 與 `/stories/highlights/<id>/` 網址解析（自動去除 `?reel_id=` 等追蹤參數），並使單篇「`✓ 已下載`」標記、限動日期檔名、格式報告與登入狀態下的手動 `⚠️ 查API` 完整支援限時動態。
